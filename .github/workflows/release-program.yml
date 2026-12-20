@@ -18,6 +18,10 @@ name: release-program
 #   gh attestation verify FILE --repo OWNER/REPO \
 #     --signer-workflow zystem/ci/.github/workflows/release-program.yml
 #
+# With `sbom-post: path/to/script.py` a script of the caller's repository runs
+# on the SPDX SBOM (`python3 -I SCRIPT SBOM`, in the repository) before the SBOM
+# is attested; it must leave a valid SPDX document.
+#
 # SLSA level: Build L2 (the files are built by the caller's own job).
 #
 #   jobs:
@@ -57,6 +61,10 @@ on:
         description: Where the notes come from - changelog (the section of the version), tag (the tag message) or generate (GitHub).
         type: string
         default: changelog
+      sbom-post:
+        description: A Python script of the caller's repository, run as `python3 -I SCRIPT SBOM` on the SPDX SBOM before it is attested (to add what syft cannot find, such as vendored code). Empty - none.
+        type: string
+        default: ""
       changelog:
         description: The changelog file, for notes = changelog.
         type: string
@@ -180,6 +188,11 @@ jobs:
           output-file: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
           upload-artifact: false
           upload-release-assets: false
+      - name: The caller's script on the SBOM
+        if: inputs.sbom-post != ''
+        env:
+          SCRIPT: ${{ inputs.sbom-post }}
+        run: python3 -I ci/tools/release.py sbom-post --src src --script "$SCRIPT" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME"
       - name: Provenance of the files
         id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

@@ -69,11 +69,20 @@ jobs:
     uses: ./.github/workflows/go-checks.yml
     with:
       working-directory: testdata/gomod
+      fetch-depth: 0
 
   fuzz-pr-go:
     uses: ./.github/workflows/fuzz-pr-go.yml
     with:
       working-directory: testdata/gomod
+      seconds: 30
+      cache: true
+
+  # the same with a folder spelled "./x/" (v0.1.1 failed on "." with cache: true)
+  fuzz-pr-go-dot:
+    uses: ./.github/workflows/fuzz-pr-go.yml
+    with:
+      working-directory: ./testdata/gomod/
       seconds: 30
       cache: true
 
