@@ -26,7 +26,10 @@ name: scorecard
 on:
   workflow_call:
 
-permissions: read-all
+# Not read-all: a called workflow may ask only for what the caller's job
+# grants, and the caller grants the four permissions of the job below.
+permissions:
+  contents: read
 
 jobs:
   analysis:
