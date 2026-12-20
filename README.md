@@ -118,8 +118,32 @@ The following 1 attestation matched the policy criteria
 The same checks passed for all four binaries, with `--bundle
 <file>.intoto.jsonl`, with `--predicate-type https://spdx.dev/Document/v2.3`
 and with `--predicate-type https://cyclonedx.org/bom`. Not run: the darwin
-binaries themselves; a release made by `release-program.yml` (first run: the
-next imagepin release).
+binaries themselves.
+
+A release made by `release-program.yml` with images is checked the same way,
+plus each image by its digest (the digests are in the release notes). Run on
+2026-12-20 on imagepin v0.2.5, the first release made by `release-program.yml`
+(zystem/ci v0.1.1):
+
+```
+gh attestation verify imagepin-0.2.5.tgz --repo zystem/imagepin \
+  --signer-workflow zystem/ci/.github/workflows/release-program.yml \
+  --bundle imagepin-0.2.5.tgz.intoto.jsonl
+gh attestation verify oci://ghcr.io/zystem/imagepin@sha256:da542226be3ca486ed21f70a734e69e49df46c7afdc67116d063ffbbc5cf0ef9 \
+  --repo zystem/imagepin --signer-workflow zystem/ci/.github/workflows/release-program.yml
+cosign verify ghcr.io/zystem/imagepin@sha256:da542226be3ca486ed21f70a734e69e49df46c7afdc67116d063ffbbc5cf0ef9 \
+  --certificate-identity-regexp '^https://github\.com/zystem/ci/\.github/workflows/release-program\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-repository zystem/imagepin
+```
+
+All exited 0: for the tgz with `--bundle` and with `--predicate-type
+https://spdx.dev/Document/v2.3`; for the image and for the chart
+`ghcr.io/zystem/charts/imagepin@sha256:1b02f845…` with `gh attestation verify
+oci://…` and `cosign verify`. `cosign verify-blob` of `SHA256SUMS` (identity
+`release-program.yml`) printed `Verified OK`; `sha256sum -c` printed `OK` for
+the tgz and the SBOM. The output of `cosign verify` (the JSON of the
+signatures) is not shown here.
 
 A library's release is only its tag:
 
@@ -142,10 +166,11 @@ git -c gpg.ssh.allowedSignersFile=docs/allowed_signers tag -v vX.Y.Z
   machine. The CI of this repository calls `dco.yml`, `go-checks.yml` and
   `fuzz-pr-go.yml` on [`testdata/gomod`](testdata/gomod).
 - Run for real (2026-12-20): `release-library.yml` (zystem/ci v0.1.0 and
-  v0.1.1), `release-go.yml` (talplate v0.3.2, verified as above),
+  v0.1.1), `release-go.yml` (talplate v0.3.2), `release-program.yml`
+  (imagepin v0.2.5, with an image and a chart), both verified as above;
   `fuzz-pr-libfuzzer.yml` (imagepin, on a pull request), `scorecard.yml`
   (zystem/ci, talplate and imagepin on `main`).
-- Not run yet: `release-program.yml` (first run: the next imagepin release).
+- Not run: the SLSA Build L3 check of `release-go.yml` (it stays L2).
 - actionlint v1.7.12 does not know `job.workflow_repository` and
   `job.workflow_sha` (added by GitHub on 2026-09-03);
   [`tools/actionlint.py`](tools/actionlint.py) drops exactly those reports and
