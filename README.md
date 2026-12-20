@@ -47,7 +47,7 @@ a missing or cut file, a failed target, or a target that measured less than
 ```yaml
 jobs:
   go-checks:
-    uses: zystem/ci/.github/workflows/go-checks.yml@<40-hex commit> # v0.1.0
+    uses: zystem/ci/.github/workflows/go-checks.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
 ```
 
 - Always the full commit hash, with the version as a comment. A tag or a
@@ -62,6 +62,181 @@ jobs:
   [`tools/check_pins.py`](tools/check_pins.py) fails CI otherwise.
 - Every step is one program with its arguments; the logic is in the Python
   helpers of `tools/`, run with `python3 -I`, tested in CI with JUnit XML.
+
+## Copy these blocks (v0.1.1)
+
+The one source of the `uses:` lines for every project. Copy the block, keep the
+caller's job id as written (the required check is `<job id> / <job name>`), and
+pin the same hash in every block of the project. Each block is a whole file
+under `.github/workflows/` unless it says "a job of".
+
+**dco.yml** (required check `dco / Signed-off-by`):
+
+```yaml
+name: dco
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  dco:
+    uses: zystem/ci/.github/workflows/dco.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+```
+
+**scorecard.yml** (a minute of the project's own, not :00; no required check):
+
+```yaml
+name: scorecard
+on:
+  push:
+    branches: [main]
+  branch_protection_rule:
+  schedule:
+    - cron: "27 6 * * 3"
+permissions: read-all
+jobs:
+  scorecard:
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+      actions: read
+    uses: zystem/ci/.github/workflows/scorecard.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+```
+
+**go-checks**, a job of the project's CI (Go only; required checks
+`go-checks / govulncheck` and `go-checks / golangci-lint`; the project keeps
+its `.golangci.yml`):
+
+```yaml
+  go-checks:
+    uses: zystem/ci/.github/workflows/go-checks.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      working-directory: .   # the folder of go.mod
+```
+
+For the scheduled govulncheck run, the same job in a workflow with
+`on: schedule` (a minute of its own) and `permissions: contents: read`.
+
+**Fuzzing on a pull request** (needs `tools/fuzz.py` with the contract above;
+required check `fuzz / tools/fuzz.py`). Go:
+
+```yaml
+name: fuzz
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    uses: zystem/ci/.github/workflows/fuzz-pr-go.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      seconds: 300
+      cache: true   # only when tools/fuzz.py knows --cache
+```
+
+Nim or C (libFuzzer; `dockerfile` empty runs on the runner itself):
+
+```yaml
+name: fuzz
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      seconds: 300
+      dockerfile: tools/fuzz/Dockerfile   # or "" for the runner
+      cache: true                         # only when tools/fuzz.py knows --cache
+```
+
+**Release of a library** (a signed tag, no files; `docs/allowed_signers` holds
+the maintainers' SSH keys):
+
+```yaml
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml   # the project's CI, with on: workflow_call
+  release:
+    needs: test
+    permissions:
+      contents: write
+    uses: zystem/ci/.github/workflows/release-library.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      allowed-signers: docs/allowed_signers
+```
+
+**Release of a Go program** (built inside the workflow; the program has
+`var version` and `var commit` in package main):
+
+```yaml
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: test
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: zystem/ci/.github/workflows/release-go.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      name: myprog
+      main: ./cmd/myprog
+      include: LICENSE
+      # cyclonedx: true   # also <name>.cdx.json, attested
+      # openvex: true     # also <name>.openvex.json
+```
+
+**Release of any other program** (the project's own job builds the files and
+pushes its images; this workflow attests, signs, verifies and publishes):
+
+```yaml
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+jobs:
+  build:
+    # the project's own build: checks the tag, builds, pushes the image,
+    # then actions/upload-artifact with name: dist
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+  release:
+    needs: build
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      packages: write   # GitHub checks it even when no image is passed
+    uses: zystem/ci/.github/workflows/release-program.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      artifact: dist
+      files: |
+        myprog-*.tgz
+      images: ghcr.io/OWNER/myprog@${{ needs.build.outputs.digest }}
+```
+
+Verify the release with `--signer-workflow
+zystem/ci/.github/workflows/<the release workflow>.yml` (next section). A gap
+(a file the project must keep, an input that is missing) is told to the
+zystem/ci session; a project does not keep its own patched copy.
 
 ## Verify a release made by these workflows
 
