@@ -2,8 +2,11 @@ name: fuzz-pr-libfuzzer
 
 # Reusable: the short fuzz run of a pull request for C or Nim targets built with
 # clang and libFuzzer, through the repository's one fuzz entry point:
-#   python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --junit FILE
-# The script builds the targets itself (-fsanitize=fuzzer,address,undefined),
+#   python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --cache DIR --junit FILE
+# (`--cache` only with the input `cache: true`: a script that does not know
+# the flag yet stops on it). The cache folder (dependencies, the nimble and
+# compiler caches) is kept with actions/cache, keyed on the lock file; a cold
+# cache only slows the run. It is never uploaded. The script builds the targets itself (-fsanitize=fuzzer,address,undefined),
 # replays the saved crashes and the regression corpus, fuzzes, and writes one
 # JUnit test case per target. The corpus folder starts empty here, so the
 # script fills it from the repository's seed corpus.
@@ -28,6 +31,7 @@ name: fuzz-pr-libfuzzer
 #       with:
 #         seconds: 300
 #         dockerfile: tools/fuzz/Dockerfile
+#         cache: true
 on:
   workflow_call:
     inputs:
@@ -43,6 +47,14 @@ on:
         description: The time limit of the job.
         type: number
         default: 40
+      cache:
+        description: Pass --cache to tools/fuzz.py (only when the script knows the flag).
+        type: boolean
+        default: false
+      cache-key-files:
+        description: The lock file(s) the cache is keyed on, a hashFiles pattern relative to the repository root.
+        type: string
+        default: nimble.lock
 
 permissions:
   contents: read
@@ -69,25 +81,50 @@ jobs:
           path: ci
           persist-credentials: false
 
+      - name: The cache folder (dependencies, nimble and compiler caches), kept between runs
+        if: inputs.cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fuzz-cache
+          key: fuzz-libfuzzer-${{ runner.os }}-${{ hashFiles(format('src/{0}', inputs.cache-key-files)) }}
+          restore-keys: |
+            fuzz-libfuzzer-${{ runner.os }}-
+
       - name: Fuzz on the runner
-        if: inputs.dockerfile == ''
+        if: inputs.dockerfile == '' && !inputs.cache
         working-directory: src
         run: >-
           python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
           --corpus "$RUNNER_TEMP/fuzz/corpus" --crashes "$RUNNER_TEMP/fuzz/crashes" --junit "$RUNNER_TEMP/fuzz/junit/fuzz.xml"
+      - name: Fuzz on the runner, with the cache folder
+        if: inputs.dockerfile == '' && inputs.cache
+        working-directory: src
+        run: >-
+          python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
+          --corpus "$RUNNER_TEMP/fuzz/corpus" --crashes "$RUNNER_TEMP/fuzz/crashes"
+          --cache "$RUNNER_TEMP/fuzz-cache" --junit "$RUNNER_TEMP/fuzz/junit/fuzz.xml"
 
       - name: Build the image
         if: inputs.dockerfile != ''
         working-directory: src
         run: docker build --file "$DOCKERFILE" --tag fuzz-pr:local .
       - name: Fuzz in the image
-        if: inputs.dockerfile != ''
+        if: inputs.dockerfile != '' && !inputs.cache
         run: >-
           docker run --rm
           --volume "$GITHUB_WORKSPACE/src:/src" --volume "$RUNNER_TEMP/fuzz:/fuzz" --workdir /src
           fuzz-pr:local
           python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
           --corpus /fuzz/corpus --crashes /fuzz/crashes --junit /fuzz/junit/fuzz.xml
+      - name: Fuzz in the image, with the cache folder
+        if: inputs.dockerfile != '' && inputs.cache
+        run: >-
+          docker run --rm
+          --volume "$GITHUB_WORKSPACE/src:/src" --volume "$RUNNER_TEMP/fuzz:/fuzz"
+          --volume "$RUNNER_TEMP/fuzz-cache:/cache" --workdir /src
+          fuzz-pr:local
+          python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
+          --corpus /fuzz/corpus --crashes /fuzz/crashes --cache /cache --junit /fuzz/junit/fuzz.xml
 
       - name: The verdict from the JUnit XML
         if: ${{ !cancelled() }}

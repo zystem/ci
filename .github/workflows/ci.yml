@@ -75,3 +75,4 @@ jobs:
     with:
       working-directory: testdata/gomod
       seconds: 30
+      cache: true

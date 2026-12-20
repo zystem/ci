@@ -2,8 +2,11 @@ name: fuzz-pr-go
 
 # Reusable: the short fuzz run of a pull request for a Go module, through the
 # repository's one fuzz entry point:
-#   python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --junit FILE
-# The script replays the saved crashes and the regression corpus, fuzzes each
+#   python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --cache DIR --junit FILE
+# (`--cache` only with the input `cache: true`: a script that does not know
+# the flag yet stops on it). The cache folder (GOCACHE, the module cache) is
+# kept with actions/cache, keyed on the lock file; a cold cache only slows the
+# run. It is never uploaded. The script replays the saved crashes and the regression corpus, fuzzes each
 # FuzzXxx target, and writes one JUnit test case per target. The corpus folder
 # starts empty here, so the script fills it from the repository's seed corpus.
 #
@@ -18,6 +21,7 @@ name: fuzz-pr-go
 #       uses: zystem/ci/.github/workflows/fuzz-pr-go.yml@<sha> # vX.Y.Z
 #       with:
 #         seconds: 300
+#         cache: true
 on:
   workflow_call:
     inputs:
@@ -33,6 +37,14 @@ on:
         description: The time limit of the job.
         type: number
         default: 30
+      cache:
+        description: Pass --cache to tools/fuzz.py (only when the script knows the flag).
+        type: boolean
+        default: false
+      cache-key-files:
+        description: The lock file(s) the cache is keyed on, a hashFiles pattern relative to working-directory.
+        type: string
+        default: go.sum
 
 permissions:
   contents: read
@@ -59,13 +71,31 @@ jobs:
         with:
           go-version-file: src/${{ inputs.working-directory }}/go.mod
           cache: false
+      - name: The cache folder (dependencies, GOCACHE), kept between runs
+        if: inputs.cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fuzz-cache
+          key: fuzz-go-${{ runner.os }}-${{ hashFiles(format('src/{0}/{1}', inputs.working-directory, inputs.cache-key-files)) }}
+          restore-keys: |
+            fuzz-go-${{ runner.os }}-
       - name: Fuzz
+        if: ${{ !inputs.cache }}
         working-directory: src/${{ inputs.working-directory }}
         env:
           FUZZ_SECONDS: ${{ inputs.seconds }}
         run: >-
           python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
           --corpus "$RUNNER_TEMP/fuzz/corpus" --crashes "$RUNNER_TEMP/fuzz/crashes" --junit "$RUNNER_TEMP/fuzz/junit/fuzz.xml"
+      - name: Fuzz, with the cache folder
+        if: inputs.cache
+        working-directory: src/${{ inputs.working-directory }}
+        env:
+          FUZZ_SECONDS: ${{ inputs.seconds }}
+        run: >-
+          python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
+          --corpus "$RUNNER_TEMP/fuzz/corpus" --crashes "$RUNNER_TEMP/fuzz/crashes"
+          --cache "$RUNNER_TEMP/fuzz-cache" --junit "$RUNNER_TEMP/fuzz/junit/fuzz.xml"
       - name: The verdict from the JUnit XML
         if: ${{ !cancelled() }}
         run: python3 -I ci/tools/junit_check.py --fuzz "$RUNNER_TEMP/fuzz/junit" fuzz

@@ -8,3 +8,7 @@
 - The CI of the repository: actionlint (through `tools/actionlint.py`), the
   pin check, the tests of the helpers (JUnit XML), and the reusable workflows
   called on the fixture module `testdata/gomod`.
+- `fuzz-pr-go.yml`, `fuzz-pr-libfuzzer.yml`: the input `cache` (default
+  false) passes `--cache DIR` to `tools/fuzz.py`, a folder kept with
+  actions/cache and keyed on `cache-key-files` (default `go.sum`,
+  `nimble.lock`). Set it only when the repository's script knows the flag.
