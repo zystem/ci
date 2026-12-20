@@ -9,12 +9,16 @@ started with an argument list, never through a shell.
              with --allowed-signers also annotated and SSH-signed by a key of that file
   go-build   build a Go program for each platform with the one command line of
              the releases, twice, and fail unless both builds are the same bytes
+  go-documents  the CycloneDX SBOM (cyclonedx-gomod) and the OpenVEX document
+             (govulncheck -format openvex) of a Go module, each when its tool
+             version is given
   include    copy files of the repository (LICENSE, ...) into the release folder
   files      resolve the patterns of the release files; write the list
   bundles    copy the attestation bundle next to each file as <file>.intoto.jsonl
   sums       write SHA256SUMS of the release files
   verify     gh attestation verify (provenance and SBOM) of every file, cosign
-             verify-blob of SHA256SUMS, and the sums themselves
+             verify-blob of SHA256SUMS, and the sums themselves; with
+             --cyclonedx also the CycloneDX SBOM attestation
   oci-plan   turn the list of images (name@sha256:...) into a job matrix
   verify-oci gh attestation verify and cosign verify of one image
   publish    create the GitHub release with the notes and the files
@@ -50,6 +54,10 @@ ISSUER = "https://token.actions.githubusercontent.com"
 BUNDLE_SUFFIX = ".intoto.jsonl"
 SUMS = "SHA256SUMS"
 SUMS_SIG = "SHA256SUMS.sigstore.json"
+TOOLVER = re.compile(r"^v\d+\.\d+\.\d+$")
+CYCLONEDX_GOMOD = "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod"
+GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
+CYCLONEDX_PREDICATE = "https://cyclonedx.org/bom"
 
 
 class Fail(Exception):
@@ -200,6 +208,67 @@ def cmd_go_build(a):
     return 0
 
 
+# ---------------------------------------------------------------- go-documents
+
+def cyclonedx_args(version, out):
+    return ["go", "run", "%s@%s" % (CYCLONEDX_GOMOD, version), "mod", "-json", "-licenses", "-output", str(out)]
+
+
+def openvex_args(version):
+    return ["go", "run", "%s@%s" % (GOVULNCHECK, version), "-format", "openvex", "./..."]
+
+
+def check_cyclonedx(path):
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX" or not doc.get("specVersion"):
+        raise Fail("%s is not a CycloneDX document (bomFormat, specVersion)" % path)
+
+
+def check_openvex(path):
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    context = doc.get("@context", "") if isinstance(doc, dict) else ""
+    if not isinstance(context, str) or not context.startswith("https://openvex.dev/ns"):
+        raise Fail("%s is not an OpenVEX document (@context)" % path)
+    # govulncheck leaves "statements" out when it found nothing
+    if not isinstance(doc.get("statements", []), list):
+        raise Fail("%s: statements is not a list" % path)
+
+
+def cmd_go_documents(a):
+    """Run in the module. The tools run with the Go of go.mod (GOTOOLCHAIN set
+    to it), so that govulncheck judges the standard library of that version."""
+    need(NAME, a.name, "name")
+    if a.cyclonedx_version:
+        need(TOOLVER, a.cyclonedx_version, "cyclonedx-gomod version")
+    if a.govulncheck_version:
+        need(TOOLVER, a.govulncheck_version, "govulncheck version")
+    out = Path(a.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    gover = subprocess.run(["go", "env", "GOVERSION"], capture_output=True, text=True, check=False)
+    if gover.returncode != 0 or not re.fullmatch(r"go\d+\.\d+(\.\d+)?", gover.stdout.strip()):
+        raise Fail("go env GOVERSION failed: %r" % gover.stdout)
+    env = dict(os.environ, GOTOOLCHAIN=gover.stdout.strip(), GOFLAGS="")
+    made = []
+    if a.cyclonedx_version:
+        target = out / ("%s.cdx.json" % a.name)
+        if run(cyclonedx_args(a.cyclonedx_version, target), env=env).returncode != 0:
+            raise Fail("cyclonedx-gomod failed")
+        check_cyclonedx(target)
+        made.append(target)
+    if a.govulncheck_version:
+        target = out / ("%s.openvex.json" % a.name)
+        with open(target, "wb") as f:
+            if run(openvex_args(a.govulncheck_version), env=env, stdout=f).returncode != 0:
+                raise Fail("govulncheck -format openvex failed")
+        check_openvex(target)
+        made.append(target)
+    with open(a.list, "a", encoding="utf-8") as f:
+        for m in made:
+            f.write(str(m) + "\n")
+            print("made %s" % m.name)
+    return 0
+
+
 # ---------------------------------------------------------------- include / files
 
 def cmd_include(a):
@@ -322,9 +391,16 @@ def cmd_verify(a):
     want = sums_text(files + read_optional_list(a.extra_list) + [Path(a.sbom)])
     if (d / SUMS).read_text(encoding="utf-8") != want:
         failed.append(SUMS + " content")
+    if a.cyclonedx:
+        check_cyclonedx(a.cyclonedx)
+        for f in files:
+            if run(["gh", "attestation", "verify", str(f), "--repo", a.repo, "--signer-workflow",
+                    a.signer_workflow, "--predicate-type", CYCLONEDX_PREDICATE]).returncode != 0:
+                failed.append(f.name + " (CycloneDX)")
     if failed:
         raise Fail("verification failed: " + ", ".join(sorted(set(failed))))
-    print("verified %d file(s): provenance (bundle and API), SBOM attestation, signed %s" % (len(files), SUMS))
+    print("verified %d file(s): provenance (bundle and API), SBOM attestation%s, signed %s"
+          % (len(files), "s (SPDX and CycloneDX)" if a.cyclonedx else "", SUMS))
     return 0
 
 
@@ -445,6 +521,14 @@ def parser():
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_go_build)
 
+    p = sub.add_parser("go-documents", help="CycloneDX SBOM and OpenVEX of a Go module (run in the module)")
+    p.add_argument("--name", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--cyclonedx-version", default="", help="cyclonedx-gomod vX.Y.Z; empty: no CycloneDX SBOM")
+    p.add_argument("--govulncheck-version", default="", help="govulncheck vX.Y.Z; empty: no OpenVEX")
+    p.add_argument("--list", required=True, help="the made files are added to this list")
+    p.set_defaults(func=cmd_go_documents)
+
     p = sub.add_parser("include", help="copy files of the repository into the release folder")
     p.add_argument("--src", required=True)
     p.add_argument("--out", required=True)
@@ -477,6 +561,7 @@ def parser():
     p.add_argument("--sbom", required=True)
     p.add_argument("--dir", required=True)
     p.add_argument("--extra-list", help="files in SHA256SUMS that have no attestation (may be empty)")
+    p.add_argument("--cyclonedx", default="", help="the CycloneDX SBOM; also verify its attestation")
     p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("oci-plan", help="the job matrix of the images")

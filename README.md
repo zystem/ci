@@ -29,7 +29,7 @@ caller repository                          zystem/ci @ <sha>
 | [`fuzz-pr-libfuzzer.yml`](.github/workflows/fuzz-pr-libfuzzer.yml) | short fuzz run of C/Nim libFuzzer targets through `tools/fuzz.py`, on the runner or in the caller's Docker image | `contents: read` |
 | [`release-library.yml`](.github/workflows/release-library.yml) | the tag must be annotated, SSH-signed by a key of the caller's allowed signers, on the default branch; a release with notes and **no files** | `contents: write` |
 | [`release-program.yml`](.github/workflows/release-program.yml) | files from an artifact of the caller (and images it pushed): provenance per file (`<file>.intoto.jsonl`), SPDX SBOM + SBOM attestation, `SHA256SUMS` + `SHA256SUMS.sigstore.json`, cosign + provenance of each image, then `gh attestation verify` of everything | `contents: write`, `id-token: write`, `attestations: write`, `packages: write` |
-| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match) | `contents: write`, `id-token: write`, `attestations: write` |
+| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too) and OpenVEX (`openvex: true`) | `contents: write`, `id-token: write`, `attestations: write` |
 
 Each file starts with a comment that shows how to call it and lists its
 inputs. The fuzz workflows run the contract every repository has:
@@ -76,6 +76,14 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-github-workflow-repository zystem/talplate SHA256SUMS
 sha256sum -c SHA256SUMS
+```
+
+With `cyclonedx: true` the CycloneDX SBOM is attested as well:
+
+```
+gh attestation verify talplate-linux-amd64 --repo zystem/talplate \
+  --signer-workflow zystem/ci/.github/workflows/release-go.yml \
+  --predicate-type https://cyclonedx.org/bom
 ```
 
 Not run yet: the output of these commands is added here after the first

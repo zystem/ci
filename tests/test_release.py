@@ -88,6 +88,41 @@ class Pieces(unittest.TestCase):
                 release.spdx_predicate(p)
 
 
+class GoDocuments(unittest.TestCase):
+    def test_args(self):
+        self.assertEqual(release.cyclonedx_args("v1.12.0", "/o/t.cdx.json"),
+                         ["go", "run", "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0",
+                          "mod", "-json", "-licenses", "-output", "/o/t.cdx.json"])
+        self.assertEqual(release.openvex_args("v1.10.0"),
+                         ["go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.10.0", "-format", "openvex", "./..."])
+
+    def test_documents_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.json"
+            p.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6"}))
+            release.check_cyclonedx(p)
+            for bad in ({"bomFormat": "SPDX", "specVersion": "1.6"}, {"bomFormat": "CycloneDX"}, []):
+                p.write_text(json.dumps(bad))
+                with self.assertRaises(release.Fail):
+                    release.check_cyclonedx(p)
+            p.write_text(json.dumps({"@context": "https://openvex.dev/ns/v0.2.0", "statements": []}))
+            release.check_openvex(p)
+            p.write_text(json.dumps({"@context": "https://openvex.dev/ns/v0.2.0"}))  # nothing found
+            release.check_openvex(p)
+            for bad in ({"@context": "https://example.org", "statements": []},
+                        {"@context": "https://openvex.dev/ns/v0.2.0", "statements": {}}, []):
+                p.write_text(json.dumps(bad))
+                with self.assertRaises(release.Fail):
+                    release.check_openvex(p)
+
+    def test_refuses_bad_values(self):
+        base = dict(name="t", out="/nonexistent", cyclonedx_version="", govulncheck_version="", list="/nonexistent")
+        for k, v in (("name", "-t"), ("cyclonedx_version", "latest"), ("govulncheck_version", "v1.10.0 -x")):
+            a = argparse.Namespace(**dict(base, **{k: v}))
+            with self.assertRaises(release.Fail):
+                quiet(release.cmd_go_documents, a)
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
