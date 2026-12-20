@@ -86,8 +86,40 @@ gh attestation verify talplate-linux-amd64 --repo zystem/talplate \
   --predicate-type https://cyclonedx.org/bom
 ```
 
-Not run yet: the output of these commands is added here after the first
-release of the pilot (talplate, imagepin).
+Run on 2026-12-20 on the files of talplate v0.3.2 (the first release made by
+`release-go.yml`, zystem/ci v0.1.1). `gh attestation verify` on a terminal
+prints this (the terminal's colour codes removed; when its output is not a
+terminal it prints nothing, and the exit code is 0 either way):
+
+```
+Loaded digest sha256:4e1cd7560705fdd0b3cf4f23a0ee2379aab2d021cd4b07fd7903887da72e0dde for file://talplate-linux-amd64
+Loaded 1 attestation from GitHub API
+
+The following policy criteria will be enforced:
+- Predicate type must match:................ https://slsa.dev/provenance/v1
+- Source Repository Owner URI must match:... https://github.com/zystem
+- Source Repository URI must match:......... https://github.com/zystem/talplate
+- Subject Alternative Name must match regex: ^https://github\.com/zystem/ci/\.github/workflows/release-go\.yml(@(refs/.*|[0-9a-fA-F]+))?$
+- OIDC Issuer must match:................... https://token.actions.githubusercontent.com
+
+✓ Verification succeeded!
+
+The following 1 attestation matched the policy criteria
+
+- Attestation #1
+  - Build repo:..... zystem/talplate
+  - Build workflow:. .github/workflows/release.yml@refs/tags/v0.3.2
+  - Signer repo:.... zystem/ci
+  - Signer workflow: .github/workflows/release-go.yml@cb5dca8982178801a4f1a679f706a5150badbf60
+```
+
+`cosign verify-blob` prints `Verified OK`; `sha256sum -c SHA256SUMS` prints
+`OK` for each of the 8 files (the binaries, LICENSE and the three documents).
+The same checks passed for all four binaries, with `--bundle
+<file>.intoto.jsonl`, with `--predicate-type https://spdx.dev/Document/v2.3`
+and with `--predicate-type https://cyclonedx.org/bom`. Not run: the darwin
+binaries themselves; a release made by `release-program.yml` (first run: the
+next imagepin release).
 
 A library's release is only its tag:
 
@@ -109,10 +141,11 @@ git -c gpg.ssh.allowedSignersFile=docs/allowed_signers tag -v vX.Y.Z
   shellcheck, `tools/check_pins.py`, and the fixture's `tools/fuzz.py` on this
   machine. The CI of this repository calls `dco.yml`, `go-checks.yml` and
   `fuzz-pr-go.yml` on [`testdata/gomod`](testdata/gomod).
-- Not run yet: `release-library.yml` (first run: the first signed tag of this
-  repository), `release-program.yml` and `release-go.yml` (first run: the
-  pilot releases), `fuzz-pr-libfuzzer.yml` (first run: imagepin),
-  `scorecard.yml` (first run: the first push to `main`).
+- Run for real (2026-12-20): `release-library.yml` (zystem/ci v0.1.0 and
+  v0.1.1), `release-go.yml` (talplate v0.3.2, verified as above),
+  `fuzz-pr-libfuzzer.yml` (imagepin, on a pull request), `scorecard.yml`
+  (zystem/ci, talplate and imagepin on `main`).
+- Not run yet: `release-program.yml` (first run: the next imagepin release).
 - actionlint v1.7.12 does not know `job.workflow_repository` and
   `job.workflow_sha` (added by GitHub on 2026-09-03);
   [`tools/actionlint.py`](tools/actionlint.py) drops exactly those reports and
