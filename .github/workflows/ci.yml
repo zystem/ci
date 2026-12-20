@@ -1,0 +1,77 @@
+name: ci
+
+# The CI of zystem/ci itself: the workflows are linted and pinned, the Python
+# helpers are tested (JUnit XML), and the reusable workflows are called for
+# real on the fixture module testdata/gomod.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call: # the release runs the same checks first
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: testdata/gomod/go.mod
+          cache: false
+      # actionlint runs shellcheck (on the runner) on every `run:` too; the
+      # wrapper drops only its reports of the new job.workflow_* properties
+      # (actionlint v1.7.12 does not know them yet) and says how many
+      - name: actionlint
+        run: python3 -I tools/actionlint.py -- go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+  pins:
+    name: every action pinned by hash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tools/check_pins.py .github/workflows .github/dependabot.yml
+
+  tools:
+    name: tests of the helpers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: python3 -I tools/run_tests.py --junit build/junit/tools.xml
+      - name: The verdict from the JUnit XML
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/junit_check.py build/junit tools
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-tools
+          path: build/junit
+          if-no-files-found: error
+
+  dco:
+    uses: ./.github/workflows/dco.yml
+
+  go-checks:
+    uses: ./.github/workflows/go-checks.yml
+    with:
+      working-directory: testdata/gomod
+
+  fuzz-pr-go:
+    uses: ./.github/workflows/fuzz-pr-go.yml
+    with:
+      working-directory: testdata/gomod
+      seconds: 30

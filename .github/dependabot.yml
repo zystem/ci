@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # every action is pinned by commit hash; Dependabot moves the hash and the
+  # `# vX.Y.Z` comment together, in a pull request that CI checks
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+  # the Go fixture that the CI runs go-checks and fuzz-pr-go on
+  - package-ecosystem: gomod
+    directory: /testdata/gomod
+    schedule:
+      interval: weekly

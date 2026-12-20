@@ -1,0 +1,221 @@
+name: release-program
+
+# Reusable: signs and publishes the release of a program whose files an earlier
+# job of the caller built and uploaded as an artifact, and optionally signs the
+# images that job pushed. For a Go program use release-go.yml, which builds the
+# files itself.
+#
+# For each release file: a build provenance attestation (its bundle published
+# as <file>.intoto.jsonl), an SPDX SBOM of the source with an SBOM attestation,
+# and one SHA256SUMS signed with cosign (keyless) as SHA256SUMS.sigstore.json.
+# For each image (name@sha256:digest): cosign sign and a provenance
+# attestation pushed to the registry. The job ends with `gh attestation
+# verify` of every file and image and `cosign verify-blob` of SHA256SUMS; a
+# failure stops the release before it is published.
+#
+# The signer of every signature and attestation is this reusable workflow, so a
+# consumer verifies with:
+#   gh attestation verify FILE --repo OWNER/REPO \
+#     --signer-workflow zystem/ci/.github/workflows/release-program.yml
+#
+# SLSA level: Build L2 (the files are built by the caller's own job).
+#
+#   jobs:
+#     build:
+#       ...   # builds, pushes the image, then actions/upload-artifact name: dist
+#       outputs:
+#         digest: ${{ steps.image.outputs.digest }}
+#     release:
+#       needs: build
+#       permissions:
+#         contents: write      # the release
+#         id-token: write      # keyless signing
+#         attestations: write  # the attestations
+#         packages: write      # sign the images (GitHub checks this even without images)
+#       uses: zystem/ci/.github/workflows/release-program.yml@<sha> # vX.Y.Z
+#       with:
+#         artifact: dist
+#         files: |
+#           myprog-*.tgz
+#         images: ghcr.io/owner/myprog@${{ needs.build.outputs.digest }}
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: The name of the artifact (uploaded earlier in this run) that holds the release files.
+        type: string
+        required: true
+      files:
+        description: The release files, one glob per line, relative to the artifact's root; each must match.
+        type: string
+        required: true
+      images:
+        description: Images already pushed to ghcr.io, one name@sha256:<digest> per line (optional).
+        type: string
+        default: ""
+      notes:
+        description: Where the notes come from - changelog (the section of the version), tag (the tag message) or generate (GitHub).
+        type: string
+        default: changelog
+      changelog:
+        description: The changelog file, for notes = changelog.
+        type: string
+        default: CHANGELOG.md
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - id: plan
+        env:
+          IMAGES: ${{ inputs.images }}
+        run: python3 -I ci/tools/release.py oci-plan --images "$IMAGES"
+
+  image:
+    name: sign ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # the signature and the attestation go to the registry
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Sign the image
+        env:
+          IMAGE: ${{ matrix.name }}@${{ matrix.digest }}
+        run: cosign sign --yes "$IMAGE"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ matrix.name }}
+          subject-digest: ${{ matrix.digest }}
+          push-to-registry: true
+      - name: Verify the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.name }}@${{ matrix.digest }}
+          SIGNER: ${{ job.workflow_repository }}/.github/workflows/release-program.yml
+        run: python3 -I ci/tools/release.py verify-oci --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --image "$IMAGE"
+
+  release:
+    name: sign, verify, publish
+    needs: [plan, image]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # the release
+      id-token: write # keyless signing
+      attestations: write
+    env:
+      SBOM_NAME: ${{ github.event.repository.name }}-${{ github.ref_name }}.spdx.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0 # the default branch, to check that the tag is on it
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - name: The tag is a release tag on the default branch, the tree is clean
+        working-directory: src
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -I ../ci/tools/release.py check --tag "$TAG" --ref-type "$REF_TYPE" --branch "$BRANCH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/dist
+      - name: The release files
+        id: files
+        env:
+          FILES: ${{ inputs.files }}
+        run: python3 -I ci/tools/release.py files --dir "$RUNNER_TEMP/dist" --patterns "$FILES" --list "$RUNNER_TEMP/files.txt"
+      - name: SBOM of the source (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: src
+          format: spdx-json
+          output-file: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Provenance of the files
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.files.outputs.paths }}
+      - name: SBOM attestation of the files
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ steps.files.outputs.paths }}
+          sbom-path: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
+      - name: The bundle next to each file
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: python3 -I ci/tools/release.py bundles --bundle "$BUNDLE" --list "$RUNNER_TEMP/files.txt"
+      - name: SHA256SUMS
+        run: python3 -I ci/tools/release.py sums --dir "$RUNNER_TEMP/dist" --list "$RUNNER_TEMP/files.txt" --extra "$RUNNER_TEMP/dist/$SBOM_NAME"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign SHA256SUMS
+        run: cosign sign-blob --yes --bundle "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json" "$RUNNER_TEMP/dist/SHA256SUMS"
+      - name: Verify every file (a failure stops the release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ job.workflow_repository }}/.github/workflows/release-program.yml
+        run: python3 -I ci/tools/release.py verify --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --list "$RUNNER_TEMP/files.txt" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME" --dir "$RUNNER_TEMP/dist"
+      - name: GitHub release
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ inputs.notes }}
+          CHANGELOG: ${{ inputs.changelog }}
+          IMAGES: ${{ inputs.images }}
+        run: >-
+          python3 -I ../ci/tools/release.py publish --tag "$TAG" --repo "$GITHUB_REPOSITORY"
+          --notes "$NOTES" --changelog "$CHANGELOG" --images "$IMAGES"
+          --list "$RUNNER_TEMP/files.txt" --with-bundles
+          --extra "$RUNNER_TEMP/dist/$SBOM_NAME" "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json"

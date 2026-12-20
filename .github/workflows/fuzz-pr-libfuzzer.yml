@@ -1,0 +1,100 @@
+name: fuzz-pr-libfuzzer
+
+# Reusable: the short fuzz run of a pull request for C or Nim targets built with
+# clang and libFuzzer, through the repository's one fuzz entry point:
+#   python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --junit FILE
+# The script builds the targets itself (-fsanitize=fuzzer,address,undefined),
+# replays the saved crashes and the regression corpus, fuzzes, and writes one
+# JUnit test case per target. The corpus folder starts empty here, so the
+# script fills it from the repository's seed corpus.
+#
+# (This replaces a ClusterFuzzLite workflow: ClusterFuzzLite runs its own
+# runner on the fuzzers that build.sh left in /out and cannot call
+# tools/fuzz.py with these flags.)
+#
+# Where it runs: on the runner (ubuntu-24.04: clang 18 and python3) when
+# `dockerfile` is empty; otherwise in an image built from the caller's
+# Dockerfile (for Nim: clang 18, Nim and python3 in it), with the repository
+# mounted at /src.
+#
+# The verdict is the script's exit code and its JUnit XML, read by
+# tools/junit_check.py --fuzz: a missing or cut file, a failed target, or a
+# target that measured less than 90 % of its seconds fails the job. The
+# corpus, the crashes and the XML are uploaded (artifact fuzz-pr).
+#
+#   jobs:
+#     fuzz:
+#       uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@<sha> # vX.Y.Z
+#       with:
+#         seconds: 300
+#         dockerfile: tools/fuzz/Dockerfile
+on:
+  workflow_call:
+    inputs:
+      seconds:
+        description: The seconds given to tools/fuzz.py, divided among the targets.
+        type: number
+        default: 300
+      dockerfile:
+        description: A Dockerfile of the repository for the image to run in (empty = on the runner).
+        type: string
+        default: ""
+      timeout-minutes:
+        description: The time limit of the job.
+        type: number
+        default: 40
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: tools/fuzz.py
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    env:
+      FUZZ_SECONDS: ${{ inputs.seconds }}
+      DOCKERFILE: ${{ inputs.dockerfile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+
+      - name: Fuzz on the runner
+        if: inputs.dockerfile == ''
+        working-directory: src
+        run: >-
+          python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
+          --corpus "$RUNNER_TEMP/fuzz/corpus" --crashes "$RUNNER_TEMP/fuzz/crashes" --junit "$RUNNER_TEMP/fuzz/junit/fuzz.xml"
+
+      - name: Build the image
+        if: inputs.dockerfile != ''
+        working-directory: src
+        run: docker build --file "$DOCKERFILE" --tag fuzz-pr:local .
+      - name: Fuzz in the image
+        if: inputs.dockerfile != ''
+        run: >-
+          docker run --rm
+          --volume "$GITHUB_WORKSPACE/src:/src" --volume "$RUNNER_TEMP/fuzz:/fuzz" --workdir /src
+          fuzz-pr:local
+          python3 -I tools/fuzz.py --seconds "$FUZZ_SECONDS"
+          --corpus /fuzz/corpus --crashes /fuzz/crashes --junit /fuzz/junit/fuzz.xml
+
+      - name: The verdict from the JUnit XML
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/tools/junit_check.py --fuzz "$RUNNER_TEMP/fuzz/junit" fuzz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: fuzz-pr
+          path: ${{ runner.temp }}/fuzz
+          if-no-files-found: warn

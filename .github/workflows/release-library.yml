@@ -1,0 +1,79 @@
+name: release-library
+
+# Reusable: the release of a library is only its tag. The job fails unless the
+# pushed tag is a release tag (vX.Y.Z), on the default branch, annotated, and
+# signed with an SSH key listed in the caller's allowed signers file; then it
+# creates a GitHub release with notes and no files.
+#
+#   on:
+#     push:
+#       tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+#   permissions:
+#     contents: read
+#   jobs:
+#     test:
+#       uses: ./.github/workflows/ci.yml
+#     release:
+#       needs: test
+#       permissions:
+#         contents: write
+#       uses: zystem/ci/.github/workflows/release-library.yml@<sha> # vX.Y.Z
+#       with:
+#         allowed-signers: docs/allowed_signers
+#
+# A consumer checks the tag with
+#   git -c gpg.ssh.allowedSignersFile=docs/allowed_signers tag -v vX.Y.Z
+on:
+  workflow_call:
+    inputs:
+      allowed-signers:
+        description: The allowed signers file of the repository (`email key` per line).
+        type: string
+        default: docs/allowed_signers
+      notes:
+        description: Where the notes come from - changelog (the section of the version), tag (the tag message) or generate (GitHub).
+        type: string
+        default: changelog
+      changelog:
+        description: The changelog file, for notes = changelog.
+        type: string
+        default: CHANGELOG.md
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: signed tag, release without files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0 # the default branch and the annotated tag object
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - name: The tag is annotated, SSH-signed and on the default branch
+        working-directory: src
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          SIGNERS: ${{ inputs.allowed-signers }}
+        run: python3 -I ../ci/tools/release.py check --tag "$TAG" --ref-type "$REF_TYPE" --branch "$BRANCH" --allowed-signers "$SIGNERS"
+      - name: GitHub release without files
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ inputs.notes }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: python3 -I ../ci/tools/release.py publish --tag "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$NOTES" --changelog "$CHANGELOG"

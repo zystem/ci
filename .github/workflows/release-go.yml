@@ -1,0 +1,181 @@
+name: release-go
+
+# Reusable: builds, signs and publishes the release of a Go program in one job,
+# so that the caller's own steps never touch the files between the build and
+# the signature.
+#
+# The build is the one command line of every release build, for each platform:
+#   CGO_ENABLED=0 GOOS=.. GOARCH=.. go build -trimpath -buildvcs=false \
+#     -ldflags="-s -w -X main.version=<tag> -X main.commit=<sha>" -o <name>-<os>-<arch> <main>
+# Each platform is built twice and the job fails unless both builds are the
+# same bytes. The Go version is the one of go.mod.
+#
+# Then, as release-program.yml: a provenance attestation per file (bundle as
+# <file>.intoto.jsonl), an SPDX SBOM of the source with an SBOM attestation, one
+# SHA256SUMS signed with cosign (SHA256SUMS.sigstore.json), `gh attestation
+# verify` of every file and `cosign verify-blob` of SHA256SUMS; a failure stops
+# the release before it is published. A consumer verifies with:
+#   gh attestation verify FILE --repo OWNER/REPO \
+#     --signer-workflow zystem/ci/.github/workflows/release-go.yml
+#
+# SLSA level: aims at Build L3 (build and signing in this reusable workflow,
+# out of reach of the caller's steps); claimed as L2 until that is checked.
+#
+#   jobs:
+#     test:
+#       uses: ./.github/workflows/ci.yml
+#     release:
+#       needs: test
+#       permissions:
+#         contents: write
+#         id-token: write
+#         attestations: write
+#       uses: zystem/ci/.github/workflows/release-go.yml@<sha> # vX.Y.Z
+#       with:
+#         name: myprog
+#         main: ./cmd/myprog
+#         include: LICENSE
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The name of the program; the files are <name>-<os>-<arch>.
+        type: string
+        required: true
+      main:
+        description: The main package (./cmd/name, or . for the module root).
+        type: string
+        default: "."
+      platforms:
+        description: GOOS/GOARCH pairs, separated by spaces.
+        type: string
+        default: linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+      version-var:
+        description: The variable that gets the tag (-X).
+        type: string
+        default: main.version
+      commit-var:
+        description: The variable that gets the commit (-X).
+        type: string
+        default: main.commit
+      include:
+        description: Files of the repository published with the binaries (LICENSE, ...), separated by spaces.
+        type: string
+        default: ""
+      notes:
+        description: Where the notes come from - changelog (the section of the version), tag (the tag message) or generate (GitHub).
+        type: string
+        default: changelog
+      changelog:
+        description: The changelog file, for notes = changelog.
+        type: string
+        default: CHANGELOG.md
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: build, sign, verify, publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release
+      id-token: write # keyless signing
+      attestations: write
+    env:
+      SBOM_NAME: ${{ inputs.name }}-${{ github.ref_name }}.spdx.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0 # the default branch, to check that the tag is on it
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - name: The tag is a release tag on the default branch, the tree is clean
+        working-directory: src
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -I ../ci/tools/release.py check --tag "$TAG" --ref-type "$REF_TYPE" --branch "$BRANCH"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Build (each platform twice, the same bytes)
+        working-directory: src
+        env:
+          NAME: ${{ inputs.name }}
+          MAIN: ${{ inputs.main }}
+          TAG: ${{ github.ref_name }}
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION_VAR: ${{ inputs.version-var }}
+          COMMIT_VAR: ${{ inputs.commit-var }}
+        run: >-
+          python3 -I ../ci/tools/release.py go-build --name "$NAME" --main "$MAIN"
+          --version "$TAG" --commit "$GITHUB_SHA" --platforms "$PLATFORMS"
+          --version-var "$VERSION_VAR" --commit-var "$COMMIT_VAR" --out "$RUNNER_TEMP/dist"
+      # included files (LICENSE, ...) are not builds: they go into SHA256SUMS, not into the attestations
+      - name: Files of the repository
+        env:
+          INCLUDE: ${{ inputs.include }}
+        run: python3 -I ci/tools/release.py include --src src --out "$RUNNER_TEMP/dist" --paths "$INCLUDE" --list "$RUNNER_TEMP/included.txt"
+      - name: The release files
+        id: files
+        env:
+          PATTERNS: ${{ inputs.name }}-*
+        run: python3 -I ci/tools/release.py files --dir "$RUNNER_TEMP/dist" --patterns "$PATTERNS" --list "$RUNNER_TEMP/files.txt"
+      - name: SBOM of the source (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: src
+          format: spdx-json
+          output-file: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Provenance of the binaries
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.files.outputs.paths }}
+      - name: SBOM attestation of the binaries
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ steps.files.outputs.paths }}
+          sbom-path: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
+      - name: The bundle next to each binary
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: python3 -I ci/tools/release.py bundles --bundle "$BUNDLE" --list "$RUNNER_TEMP/files.txt"
+      - name: SHA256SUMS
+        run: python3 -I ci/tools/release.py sums --dir "$RUNNER_TEMP/dist" --list "$RUNNER_TEMP/files.txt" --extra "$RUNNER_TEMP/dist/$SBOM_NAME" --extra-list "$RUNNER_TEMP/included.txt"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign SHA256SUMS
+        run: cosign sign-blob --yes --bundle "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json" "$RUNNER_TEMP/dist/SHA256SUMS"
+      - name: Verify every file (a failure stops the release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ job.workflow_repository }}/.github/workflows/release-go.yml
+        run: >-
+          python3 -I ci/tools/release.py verify --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER"
+          --list "$RUNNER_TEMP/files.txt" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME" --dir "$RUNNER_TEMP/dist" --extra-list "$RUNNER_TEMP/included.txt"
+      - name: GitHub release
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ inputs.notes }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: >-
+          python3 -I ../ci/tools/release.py publish --tag "$TAG" --repo "$GITHUB_REPOSITORY"
+          --notes "$NOTES" --changelog "$CHANGELOG"
+          --list "$RUNNER_TEMP/files.txt" --with-bundles --extra-list "$RUNNER_TEMP/included.txt"
+          --extra "$RUNNER_TEMP/dist/$SBOM_NAME" "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json"

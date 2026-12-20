@@ -1,0 +1,29 @@
+version: "2"
+
+# The linters are listed, not left to the defaults of a release.
+run:
+  timeout: 5m
+
+issues:
+  # Every finding is shown: the defaults hide repeats of one message.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gocyclo
+    - misspell
+    - gosec
+  settings:
+    gocyclo:
+      min-complexity: 30
+
+formatters:
+  enable:
+    - gofmt

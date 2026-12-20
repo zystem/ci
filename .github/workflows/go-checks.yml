@@ -1,0 +1,81 @@
+name: go-checks
+
+# Reusable: govulncheck and golangci-lint of a Go module. The Go version is the
+# one of the caller's go.mod (its `toolchain` line when it has one). A finding
+# fails the job; it is mended, never switched off.
+#
+# golangci-lint reads the caller's .golangci.yml, which must exist and list its
+# linters explicitly (at least govet, staticcheck, ineffassign, errcheck,
+# gocyclo, misspell, gofmt, unused, gosec).
+#
+# Call it on pull requests, on pushes and on a schedule (new vulnerabilities
+# are published without any change of the code):
+#
+#   jobs:
+#     go-checks:
+#       uses: zystem/ci/.github/workflows/go-checks.yml@<sha> # vX.Y.Z
+#       with:
+#         working-directory: .   # the folder of go.mod
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: The folder of go.mod, relative to the repository root.
+        type: string
+        default: "."
+      govulncheck-version:
+        description: The version of golang.org/x/vuln/cmd/govulncheck.
+        type: string
+        default: v1.10.0
+      golangci-lint-version:
+        description: The version of golangci-lint (v2).
+        type: string
+        default: v2.16.0
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.working-directory }}/go.mod
+          cache: false
+      - name: Known vulnerabilities
+        env:
+          GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@${{ inputs.govulncheck-version }}
+        run: go run "$GOVULNCHECK" ./...
+
+  golangci-lint:
+    name: golangci-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.working-directory }}/go.mod
+          cache: false
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: ${{ inputs.golangci-lint-version }}
+          working-directory: ${{ inputs.working-directory }}
+          args: --config=.golangci.yml
+          verify: true
+          skip-cache: true

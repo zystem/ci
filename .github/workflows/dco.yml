@@ -1,0 +1,43 @@
+name: dco
+
+# Reusable: every commit of a pull request carries a "Signed-off-by:" line
+# (the Developer Certificate of Origin, `git commit -s`); bots are exempt.
+# Runs only for a pull_request event of the caller; on any other event the job
+# is skipped.
+#
+#   jobs:
+#     dco:
+#       uses: zystem/ci/.github/workflows/dco.yml@<sha> # vX.Y.Z
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: Signed-off-by
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      # the helpers of zystem/ci, at the very commit the caller pinned
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - name: Every commit is signed off
+        working-directory: src
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I ../ci/tools/dco.py "$BASE" "$HEAD"

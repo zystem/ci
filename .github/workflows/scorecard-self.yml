@@ -1,0 +1,21 @@
+name: scorecard
+
+# The Scorecard of zystem/ci itself, through its own reusable workflow.
+on:
+  push:
+    branches: [main]
+  branch_protection_rule:
+  schedule:
+    - cron: "38 4 * * 4"
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  scorecard:
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+      actions: read
+    uses: ./.github/workflows/scorecard.yml
