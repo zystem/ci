@@ -76,3 +76,28 @@ jobs:
       working-directory: testdata/gomod
       seconds: 30
       cache: true
+
+  # the step of release-go.yml that makes <name>.cdx.json and <name>.openvex.json,
+  # run for real on the fixture (the release itself needs a tag)
+  go-documents:
+    name: release-go documents (CycloneDX, OpenVEX)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: testdata/gomod/go.mod
+          cache: false
+      - name: go-documents
+        working-directory: testdata/gomod
+        run: >-
+          python3 -I ../../tools/release.py go-documents --name gomod --out "$RUNNER_TEMP/dist"
+          --cyclonedx-version v1.12.0 --govulncheck-version v1.10.0 --list "$RUNNER_TEMP/documents.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-documents
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error

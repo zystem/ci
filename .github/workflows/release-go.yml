@@ -14,7 +14,15 @@ name: release-go
 # <file>.intoto.jsonl), an SPDX SBOM of the source with an SBOM attestation, one
 # SHA256SUMS signed with cosign (SHA256SUMS.sigstore.json), `gh attestation
 # verify` of every file and `cosign verify-blob` of SHA256SUMS; a failure stops
-# the release before it is published. A consumer verifies with:
+# the release before it is published.
+#
+# Optional, each off by default:
+#   cyclonedx: true  -> <name>.cdx.json (cyclonedx-gomod mod -json -licenses),
+#                       attested as a second SBOM (predicate https://cyclonedx.org/bom)
+#                       and verified like the SPDX one
+#   openvex: true    -> <name>.openvex.json (govulncheck -format openvex ./...)
+# Both run with the Go of go.mod, are checked to be what they claim, go into
+# SHA256SUMS and are published. A consumer verifies with:
 #   gh attestation verify FILE --repo OWNER/REPO \
 #     --signer-workflow zystem/ci/.github/workflows/release-go.yml
 #
@@ -70,6 +78,22 @@ on:
         description: The changelog file, for notes = changelog.
         type: string
         default: CHANGELOG.md
+      cyclonedx:
+        description: Also make, attest and publish <name>.cdx.json (CycloneDX SBOM of the module).
+        type: boolean
+        default: false
+      cyclonedx-gomod-version:
+        description: The version of cyclonedx-gomod (go run ...@version).
+        type: string
+        default: v1.12.0
+      openvex:
+        description: Also make and publish <name>.openvex.json (govulncheck -format openvex).
+        type: boolean
+        default: false
+      govulncheck-version:
+        description: The version of govulncheck for the OpenVEX document.
+        type: string
+        default: v1.10.0
 
 permissions:
   contents: read
@@ -126,6 +150,19 @@ jobs:
         env:
           INCLUDE: ${{ inputs.include }}
         run: python3 -I ci/tools/release.py include --src src --out "$RUNNER_TEMP/dist" --paths "$INCLUDE" --list "$RUNNER_TEMP/included.txt"
+      # after "Files of the repository", which starts the list: these are added to it
+      # (into SHA256SUMS and the release, no provenance attestation of their own)
+      - name: CycloneDX SBOM and OpenVEX of the module
+        if: inputs.cyclonedx || inputs.openvex
+        working-directory: src
+        env:
+          NAME: ${{ inputs.name }}
+          CYCLONEDX_VERSION: ${{ inputs.cyclonedx && inputs.cyclonedx-gomod-version || '' }}
+          GOVULNCHECK_VERSION: ${{ inputs.openvex && inputs.govulncheck-version || '' }}
+        run: >-
+          python3 -I ../ci/tools/release.py go-documents --name "$NAME" --out "$RUNNER_TEMP/dist"
+          --cyclonedx-version "$CYCLONEDX_VERSION" --govulncheck-version "$GOVULNCHECK_VERSION"
+          --list "$RUNNER_TEMP/included.txt"
       - name: The release files
         id: files
         env:
@@ -149,6 +186,12 @@ jobs:
         with:
           subject-path: ${{ steps.files.outputs.paths }}
           sbom-path: ${{ runner.temp }}/dist/${{ env.SBOM_NAME }}
+      - name: CycloneDX SBOM attestation of the binaries
+        if: inputs.cyclonedx
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ steps.files.outputs.paths }}
+          sbom-path: ${{ runner.temp }}/dist/${{ inputs.name }}.cdx.json
       - name: The bundle next to each binary
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
@@ -164,9 +207,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNER: ${{ job.workflow_repository }}/.github/workflows/release-go.yml
+          CYCLONEDX: ${{ inputs.cyclonedx && format('{0}/dist/{1}.cdx.json', runner.temp, inputs.name) || '' }}
         run: >-
           python3 -I ci/tools/release.py verify --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER"
           --list "$RUNNER_TEMP/files.txt" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME" --dir "$RUNNER_TEMP/dist" --extra-list "$RUNNER_TEMP/included.txt"
+          --cyclonedx "$CYCLONEDX"
       - name: GitHub release
         working-directory: src
         env:
