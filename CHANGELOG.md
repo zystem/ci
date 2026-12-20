@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- `fuzz-pr-go.yml`, `fuzz-pr-libfuzzer.yml`: the input `cache` (default
+  false) passes `--cache DIR` to `tools/fuzz.py`, a folder kept with
+  actions/cache and keyed on `cache-key-files` (default `go.sum`,
+  `nimble.lock`). Set it only when the repository's script knows the flag.
+
 ## 0.1.0
 
 - The first workflows: `scorecard.yml`, `dco.yml`, `go-checks.yml`,
