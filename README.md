@@ -52,9 +52,109 @@ jobs:
 
 - Always the full commit hash, with the version as a comment. A tag or a
   branch can be moved; a hash cannot. Scorecard's `Pinned-Dependencies` counts
-  it, and Dependabot (`package-ecosystem: github-actions`) moves the hash and
-  the comment together in a pull request of the caller, which the caller's CI
-  checks.
+  it. A bot moves the hash and the comment together in a pull request of the
+  caller, which the caller's CI checks: **Renovate in a Nim project,
+  Dependabot in every other** (Go and the rest). Not both in one repository.
+
+  Dependabot, `.github/dependabot.yml`:
+
+  ```yaml
+  version: 2
+  updates:
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+        interval: weekly
+  ```
+
+  Renovate, `renovate.json` (the Renovate app installed on the repository):
+
+  ```json
+  {
+    "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+    "extends": [
+      "config:best-practices"
+    ],
+    "packageRules": [
+      {
+        "description": "Keep the runner label (ubuntu-24.04): a new runner is a decision, not an update",
+        "matchDatasources": [
+          "github-runners"
+        ],
+        "enabled": false
+      },
+      {
+        "description": "One pull request for the Nim of the workflows and of the Dockerfile",
+        "matchDepNames": [
+          "nim-lang/Nim"
+        ],
+        "groupName": "Nim"
+      }
+    ],
+    "customManagers": [
+      {
+        "description": "Tagged dependencies in the .nimble file",
+        "customType": "regex",
+        "managerFilePatterns": [
+          "/(^|/)myproject\\.nimble$/"
+        ],
+        "matchStrings": [
+          "\"https://github\\.com/(?<depName>[^/\"#]+/[^/\"#]+)#(?<currentValue>v[0-9][^\"]*)\""
+        ],
+        "datasourceTemplate": "github-tags"
+      },
+      {
+        "description": "The Nim of the workflows (nim-version: \"2.2.4\")",
+        "customType": "regex",
+        "managerFilePatterns": [
+          "/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/"
+        ],
+        "matchStrings": [
+          "nim-version:\\s*\"?(?<currentValue>\\d+\\.\\d+\\.\\d+)\"?"
+        ],
+        "depNameTemplate": "nim-lang/Nim",
+        "datasourceTemplate": "github-tags",
+        "extractVersionTemplate": "^v(?<version>.+)$"
+      },
+      {
+        "description": "The Nim of a Dockerfile (ARG NIM_VERSION=2.2.4)",
+        "customType": "regex",
+        "managerFilePatterns": [
+          "/(^|/)Dockerfile[^/]*$/"
+        ],
+        "matchStrings": [
+          "ARG NIM_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        ],
+        "depNameTemplate": "nim-lang/Nim",
+        "datasourceTemplate": "github-tags",
+        "extractVersionTemplate": "^v(?<version>.+)$"
+      }
+    ]
+  }
+  ```
+
+  - `config:best-practices` pins every action by digest with its version
+    comment (the reusable workflows of zystem/ci among them) and every Docker
+    base image by digest. Do not narrow it with `enabledManagers`: the
+    actions, the Dockerfile digests and the Nim pins are all to be updated.
+  - The runner label stays: without the first rule Renovate proposes
+    `ubuntu-24.04` → a newer runner in every project.
+  - The `.nimble` manager has the shape of nim-promlite; put the project's own
+    file name in `managerFilePatterns`. A project that keeps its pins in
+    another file (`nimble.lock`, `pins.json`) adds a manager for it.
+  - The Nim version is tracked in the workflows (`nim-version:`) and in a
+    Dockerfile written with one `ARG NIM_VERSION=` that the download URL and
+    `PATH` use (`nim-${NIM_VERSION}-linux_x64.tar.xz`), so one replacement
+    moves all of them. The `ARG NIM_SHA256=` next to it **must be changed in
+    the same pull request**, to the value nim-lang.org publishes
+    (`nim-<version>-linux_x64.tar.xz.sha256`). The Renovate app cannot compute
+    it (`postUpgradeTasks` run only in a self-hosted Renovate), so the pull
+    request fails its Docker build at `sha256sum -c` until the SHA is put in:
+    a red check, not a silent update.
+
+  Not run: this example was not checked in a repository. Check that the bot
+  opens its first pull request for each kind (an action, a base image, a Nim
+  pin, the Nim version) and none for the runner label.
 - The workflow checks out its own helpers (`tools/`) at the very commit the
   caller pinned (`job.workflow_sha`), so a caller never runs code of
   zystem/ci that it did not pin.
