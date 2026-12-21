@@ -12,6 +12,9 @@
 - `go-checks.yml`: the input `fetch-depth` (default 1) of the golangci-lint
   job's checkout; 0 gives the whole history, which `new-from-rev` in
   `.golangci.yml` needs.
+- `scorecard.yml`: the JSON result with every check (score and reason) is kept
+  with the SARIF in the artifact `scorecard-results` (30 days); it was
+  `scorecard-sarif`, SARIF only.
 - Release tags may have a fourth number, `vX.Y.Z.W` (nim-bearssl); the
   caller's tag trigger must list that pattern too.
 - `release-program.yml`: the input `sbom-post` (default empty) runs a Python
