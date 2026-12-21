@@ -2,8 +2,10 @@ name: scorecard
 
 # Reusable: the OpenSSF Scorecard of the calling repository, published
 # (publish_results: true, for the badge) and uploaded as SARIF to code
-# scanning. The Scorecard API accepts published results only from a job whose
-# steps are all allowed actions, so this job has no `run:` step.
+# scanning, and the JSON with every check kept as the artifact
+# scorecard-results (with the SARIF). The Scorecard API accepts published
+# results only from a job whose steps are all allowed actions, so this job has
+# no `run:` step.
 #
 # The caller sets the triggers (push to the default branch,
 # branch_protection_rule, a weekly schedule at a minute of its own):
@@ -52,11 +54,20 @@ jobs:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
+      # the JSON with every check, its score and reason (SARIF holds only the
+      # findings); a second run, not published
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.json
+          results_format: json
+          publish_results: false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scorecard-sarif
-          path: results.sarif
-          retention-days: 5
+          name: scorecard-results
+          path: |
+            results.sarif
+            results.json
+          retention-days: 30
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif

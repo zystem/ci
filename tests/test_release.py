@@ -38,9 +38,9 @@ class Changelog(unittest.TestCase):
 
 class Pieces(unittest.TestCase):
     def test_tag_pattern(self):
-        for good in ("v1.2.3", "v0.0.1-rc.1", "v10.20.30"):
+        for good in ("v1.2.3", "v0.0.1-rc.1", "v10.20.30", "v0.3.1.4", "v0.3.1.4-rc.1"):
             self.assertTrue(release.TAG.match(good), good)
-        for bad in ("1.2.3", "v1.2", "-v1.2.3", "v1.2.3;x", "v1.2.3-"):
+        for bad in ("1.2.3", "v1.2", "-v1.2.3", "v1.2.3;x", "v1.2.3-", "v1.2.3.4.5", "v1.2.3."):
             self.assertFalse(release.TAG.match(bad), bad)
 
     def test_changed_files(self):
@@ -121,6 +121,47 @@ class GoDocuments(unittest.TestCase):
             a = argparse.Namespace(**dict(base, **{k: v}))
             with self.assertRaises(release.Fail):
                 quiet(release.cmd_go_documents, a)
+
+
+class SbomPost(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = Path(self.tmp.name) / "src"
+        (self.src / ".github").mkdir(parents=True)
+        self.sbom = Path(self.tmp.name) / "s.spdx.json"
+        self.sbom.write_text(json.dumps({"spdxVersion": "SPDX-2.3", "packages": []}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def post(self, body, name=".github/post.py"):
+        (self.src / name).write_text(body)
+        return argparse.Namespace(src=str(self.src), script=name, sbom=str(self.sbom))
+
+    def test_script_adds_a_package(self):
+        a = self.post("import json, sys\n"
+                      "d = json.load(open(sys.argv[1]))\n"
+                      "d['packages'].append({'name': 'vendored'})\n"
+                      "json.dump(d, open(sys.argv[1], 'w'))\n")
+        self.assertEqual(quiet(release.cmd_sbom_post, a), 0)
+        self.assertEqual(json.loads(self.sbom.read_text())["packages"], [{"name": "vendored"}])
+
+    def test_script_that_breaks_the_sbom_fails(self):
+        a = self.post("import sys\nopen(sys.argv[1], 'w').write('{}')\n")
+        with self.assertRaises(release.Fail):
+            quiet(release.cmd_sbom_post, a)
+
+    def test_script_that_fails_fails(self):
+        a = self.post("raise SystemExit(3)\n")
+        with self.assertRaises(release.Fail):
+            quiet(release.cmd_sbom_post, a)
+
+    def test_only_a_py_file_of_the_repository(self):
+        outside = Path(self.tmp.name) / "evil.py"
+        outside.write_text("")
+        for bad in ("../evil.py", "-x.py", ".github/post.sh", ".github/missing.py", ""):
+            with self.assertRaises(release.Fail):
+                release.caller_script(self.src, bad)
 
 
 class Files(unittest.TestCase):

@@ -12,6 +12,8 @@ started with an argument list, never through a shell.
   go-documents  the CycloneDX SBOM (cyclonedx-gomod) and the OpenVEX document
              (govulncheck -format openvex) of a Go module, each when its tool
              version is given
+  sbom-post  run a script of the caller's repository on the SPDX SBOM, then
+             check that the SBOM is still an SPDX document
   include    copy files of the repository (LICENSE, ...) into the release folder
   files      resolve the patterns of the release files; write the list
   bundles    copy the attestation bundle next to each file as <file>.intoto.jsonl
@@ -40,7 +42,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-TAG = re.compile(r"^v\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$")
+# vX.Y.Z, or vX.Y.Z.W (a fourth number, as nim-bearssl uses when its C code moves), with an optional -suffix
+TAG = re.compile(r"^v\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z][0-9A-Za-z.]*)?$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -266,6 +269,32 @@ def cmd_go_documents(a):
         for m in made:
             f.write(str(m) + "\n")
             print("made %s" % m.name)
+    return 0
+
+
+# ---------------------------------------------------------------- sbom-post
+
+def caller_script(src, script):
+    """The script as a path inside the caller's repository; refuses anything else."""
+    root = Path(src).resolve()
+    if not isinstance(script, str) or not script or script.startswith("-") or not script.endswith(".py"):
+        raise Fail("sbom-post must be a .py file of the repository: %r" % script)
+    p = (root / script).resolve()
+    if root not in p.parents or not p.is_file():
+        raise Fail("%s is not a file of the repository" % script)
+    return p
+
+
+def cmd_sbom_post(a):
+    script = caller_script(a.src, a.script)
+    sbom = Path(a.sbom).resolve()
+    spdx_predicate(sbom)
+    before = sha256(sbom)
+    if run([sys.executable, "-I", str(script), str(sbom)], cwd=a.src).returncode != 0:
+        raise Fail("%s failed" % a.script)
+    predicate = spdx_predicate(sbom)
+    print("%s: the SBOM is %s (%s), still %s"
+          % (a.script, "changed" if sha256(sbom) != before else "unchanged", sbom.name, predicate))
     return 0
 
 
@@ -528,6 +557,12 @@ def parser():
     p.add_argument("--govulncheck-version", default="", help="govulncheck vX.Y.Z; empty: no OpenVEX")
     p.add_argument("--list", required=True, help="the made files are added to this list")
     p.set_defaults(func=cmd_go_documents)
+
+    p = sub.add_parser("sbom-post", help="run a script of the caller on the SBOM")
+    p.add_argument("--src", required=True)
+    p.add_argument("--script", required=True)
+    p.add_argument("--sbom", required=True)
+    p.set_defaults(func=cmd_sbom_post)
 
     p = sub.add_parser("include", help="copy files of the repository into the release folder")
     p.add_argument("--src", required=True)

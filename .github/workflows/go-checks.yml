@@ -31,6 +31,10 @@ on:
         description: The version of golangci-lint (v2).
         type: string
         default: v2.16.0
+      fetch-depth:
+        description: The history the golangci-lint job checks out (actions/checkout fetch-depth); 0 is all of it, needed for `new-from-rev` in .golangci.yml.
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -68,6 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.fetch-depth }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.working-directory }}/go.mod

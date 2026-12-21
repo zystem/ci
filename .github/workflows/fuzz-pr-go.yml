@@ -42,7 +42,7 @@ on:
         type: boolean
         default: false
       cache-key-files:
-        description: The lock file(s) the cache is keyed on, a hashFiles pattern relative to working-directory.
+        description: The lock file(s) the cache is keyed on, glob patterns relative to working-directory, separated by spaces.
         type: string
         default: go.sum
 
@@ -71,12 +71,21 @@ jobs:
         with:
           go-version-file: src/${{ inputs.working-directory }}/go.mod
           cache: false
+      # hashFiles() fails on a path such as src/./go.sum; the helper normalizes
+      # the folder, keeps it inside the repository and hashes the lock files
+      - name: The key of the cache
+        id: cache-key
+        if: inputs.cache
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          KEY_FILES: ${{ inputs.cache-key-files }}
+        run: python3 -I ci/tools/cache_key.py --root src --dir "$WORKDIR" --files "$KEY_FILES" --prefix "fuzz-go-$RUNNER_OS"
       - name: The cache folder (dependencies, GOCACHE), kept between runs
         if: inputs.cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/fuzz-cache
-          key: fuzz-go-${{ runner.os }}-${{ hashFiles(format('src/{0}/{1}', inputs.working-directory, inputs.cache-key-files)) }}
+          key: ${{ steps.cache-key.outputs.key }}
           restore-keys: |
             fuzz-go-${{ runner.os }}-
       - name: Fuzz

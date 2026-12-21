@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.2
+
+- `fuzz-pr-libfuzzer.yml`: sets `vm.mmap_rnd_bits` to 28 on the runner before
+  the fuzz run (the contract's `tools/fuzz.py` stops above 28; a GitHub runner
+  has 32, and in Docker the host's value counts).
+- `fuzz-pr-go.yml`, `fuzz-pr-libfuzzer.yml`: the cache key is made by
+  `tools/cache_key.py` instead of `hashFiles()`. v0.1.1 failed with
+  `cache: true` and the default `working-directory: "."` (hashFiles refused
+  `src/./go.sum`). `cache-key-files` are glob patterns separated by spaces.
+- `go-checks.yml`: the input `fetch-depth` (default 1) of the golangci-lint
+  job's checkout; 0 gives the whole history, which `new-from-rev` in
+  `.golangci.yml` needs.
+- `scorecard.yml`: the JSON result with every check (score and reason) is kept
+  with the SARIF in the artifact `scorecard-results` (30 days); it was
+  `scorecard-sarif`, SARIF only.
+- Release tags may have a fourth number, `vX.Y.Z.W` (nim-bearssl); the
+  caller's tag trigger must list that pattern too.
+- `release-program.yml`: the input `sbom-post` (default empty) runs a Python
+  script of the caller's repository on the SPDX SBOM before it is attested,
+  for what syft cannot find (vendored code); the SBOM must stay SPDX.
+
 ## 0.1.1
 
 - `fuzz-pr-go.yml`, `fuzz-pr-libfuzzer.yml`: the input `cache` (default
