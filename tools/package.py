@@ -186,9 +186,8 @@ def commit_date(src):
 def set_times(root, epoch):
     for dirpath, dirnames, filenames in os.walk(root):
         for n in dirnames + filenames:
-            p = os.path.join(dirpath, n)
-            if not os.path.islink(p):
-                os.utime(p, (epoch, epoch))
+            # a link too (AppRun): its own time, not the one of its target
+            os.utime(os.path.join(dirpath, n), (epoch, epoch), follow_symlinks=False)
     os.utime(root, (epoch, epoch))
 
 

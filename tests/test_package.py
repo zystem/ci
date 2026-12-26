@@ -107,7 +107,7 @@ class Build(Tree):
     def test_appimage_has_binary_apprun_link_and_the_commit_time(self):
         self.build(kinds="appimage")
         text = (self.out / "prog-1.2.3-x86_64.AppImage").read_text()
-        self.assertIn("('AppRun', True, ", text)            # a link to the binary
+        self.assertIn("('AppRun', True, 1700000000)", text)  # a link to the binary, with the time of the commit
         self.assertIn("('usr/bin/prog', False, 1700000000)", text)
         self.assertIn("('prog.desktop', False, 1700000000)", text)
 
