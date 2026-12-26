@@ -17,6 +17,14 @@ name: release-go
 # the release before it is published.
 #
 # Optional, each off by default:
+#   packages: "deb rpm appimage" -> a deb, an rpm and an AppImage of the linux/amd64
+#                       and linux/arm64 binaries, made by tools/package.py from the
+#                       same bytes (copied, never built again), twice, and the job fails
+#                       unless both runs are the same bytes. The caller keeps
+#                       packaging/nfpm.yaml (nfpm-config) and packaging/appimage/
+#                       (appimage-dir). nfpm, appimagetool and the AppImage runtime
+#                       are downloaded at pinned versions and checked by SHA-256.
+#                       Each package is attested, signed in SHA256SUMS and verified.
 #   cyclonedx: true  -> <name>.cdx.json (cyclonedx-gomod mod -json -licenses),
 #                       attested as a second SBOM (predicate https://cyclonedx.org/bom)
 #                       and verified like the SPDX one
@@ -78,6 +86,20 @@ on:
         description: The changelog file, for notes = changelog.
         type: string
         default: CHANGELOG.md
+      packages:
+        description: >-
+          Also make deb, rpm and AppImage of each linux/amd64 and linux/arm64 binary
+          (the same bytes as the archive), separated by spaces. Empty = none.
+        type: string
+        default: ""
+      nfpm-config:
+        description: The nfpm.yaml of the deb and the rpm, relative to the repository (${BUILD_DIR}, ${VERSION} and ${ARCH} are filled in).
+        type: string
+        default: packaging/nfpm.yaml
+      appimage-dir:
+        description: The folder of the AppImage (<name>.desktop, <name>.png or <name>.svg, optional AppRun), relative to the repository.
+        type: string
+        default: packaging/appimage
       cyclonedx:
         description: Also make, attest and publish <name>.cdx.json (CycloneDX SBOM of the module).
         type: boolean
@@ -145,6 +167,27 @@ jobs:
           python3 -I ../ci/tools/release.py go-build --name "$NAME" --main "$MAIN"
           --version "$TAG" --commit "$GITHUB_SHA" --platforms "$PLATFORMS"
           --version-var "$VERSION_VAR" --commit-var "$COMMIT_VAR" --out "$RUNNER_TEMP/dist"
+      # the packages are made from the binaries just built (copied, never built again), twice,
+      # and fail unless both runs give the same bytes; they are release files: attested and signed like them
+      - name: Tools of the packages (pinned, checked by SHA-256)
+        if: inputs.packages != ''
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          KINDS: ${{ inputs.packages }}
+        run: python3 -I ci/tools/package.py tools --dir "$RUNNER_TEMP/package-tools" --kinds "$KINDS" --platforms "$PLATFORMS"
+      - name: Packages (deb, rpm, AppImage)
+        if: inputs.packages != ''
+        env:
+          NAME: ${{ inputs.name }}
+          TAG: ${{ github.ref_name }}
+          PLATFORMS: ${{ inputs.platforms }}
+          KINDS: ${{ inputs.packages }}
+          NFPM_CONFIG: ${{ inputs.nfpm-config }}
+          APPIMAGE_DIR: ${{ inputs.appimage-dir }}
+        run: >-
+          python3 -I ci/tools/package.py release --name "$NAME" --version "$TAG" --platforms "$PLATFORMS"
+          --kinds "$KINDS" --src src --nfpm-config "$NFPM_CONFIG" --appimage-dir "$APPIMAGE_DIR"
+          --tools "$RUNNER_TEMP/package-tools" --dist "$RUNNER_TEMP/dist"
       # included files (LICENSE, ...) are not builds: they go into SHA256SUMS, not into the attestations
       - name: Files of the repository
         env:
@@ -166,7 +209,10 @@ jobs:
       - name: The release files
         id: files
         env:
-          PATTERNS: ${{ inputs.name }}-*
+          # the deb is <name>_<version>_<arch>.deb; the other files are <name>-...
+          PATTERNS: |
+            ${{ inputs.name }}-*
+            ${{ contains(inputs.packages, 'deb') && format('{0}_*', inputs.name) || '' }}
         run: python3 -I ci/tools/release.py files --dir "$RUNNER_TEMP/dist" --patterns "$PATTERNS" --list "$RUNNER_TEMP/files.txt"
       - name: SBOM of the source (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

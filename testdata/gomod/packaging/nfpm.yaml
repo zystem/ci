@@ -1,0 +1,16 @@
+# deb and rpm of the fixture program; the three words are filled in by tools/package.py
+name: gomod
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: misc
+priority: optional
+maintainer: zystem <noreply@users.noreply.github.com>
+description: The fixture program of zystem/ci (testdata/gomod).
+vendor: zystem
+homepage: https://github.com/zystem/ci
+license: MIT
+contents:
+  - src: ${BUILD_DIR}/gomod
+    dst: /usr/bin/gomod
+    file_info: {mode: 0755}

@@ -29,7 +29,7 @@ caller repository                          zystem/ci @ <sha>
 | [`fuzz-pr-libfuzzer.yml`](.github/workflows/fuzz-pr-libfuzzer.yml) | short fuzz run of C/Nim libFuzzer targets through `tools/fuzz.py`, on the runner or in the caller's Docker image | `contents: read` |
 | [`release-library.yml`](.github/workflows/release-library.yml) | the tag must be annotated, SSH-signed by a key of the caller's allowed signers, on the default branch; a release with notes and **no files** | `contents: write` |
 | [`release-program.yml`](.github/workflows/release-program.yml) | files from an artifact of the caller (and images it pushed): provenance per file (`<file>.intoto.jsonl`), SPDX SBOM + SBOM attestation, `SHA256SUMS` + `SHA256SUMS.sigstore.json`, cosign + provenance of each image, then `gh attestation verify` of everything | `contents: write`, `id-token: write`, `attestations: write`, `packages: write` |
-| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too) and OpenVEX (`openvex: true`) | `contents: write`, `id-token: write`, `attestations: write` |
+| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too), OpenVEX (`openvex: true`) and deb, rpm and AppImage (`packages`, next release, see [Packages](#packages-deb-rpm-appimage)) | `contents: write`, `id-token: write`, `attestations: write` |
 
 Each file starts with a comment that shows how to call it and lists its
 inputs. The fuzz workflows run the contract every repository has:
@@ -284,6 +284,50 @@ Verify the release with `--signer-workflow
 zystem/ci/.github/workflows/<the release workflow>.yml` (next section). A gap
 (a file the project must keep, an input that is missing) is told to the
 zystem/ci session; a project does not keep its own patched copy.
+
+## Packages (deb, rpm, AppImage)
+
+*In `main`, not in a release yet (the blocks above are v0.1.2 and do not have it).*
+
+A program that a person runs on a host (not a cluster service, not a library)
+publishes, next to the binary, a deb, an rpm and an AppImage. `release-go.yml`
+makes them with [`tools/package.py`](tools/package.py) from **the binaries it
+just built** (copied, never built again, so a package carries the same bytes as
+the archive and the image), each run twice and the job fails unless both runs
+give the same bytes. Each package is attested, listed in the signed
+`SHA256SUMS` and verified like every other file.
+
+```yaml
+    with:
+      name: myprog
+      main: ./cmd/myprog
+      packages: deb rpm appimage          # any of the three; empty (the default) = none
+      # nfpm-config: packaging/nfpm.yaml   # default
+      # appimage-dir: packaging/appimage   # default
+```
+
+What the project keeps in its repository:
+
+- **`packaging/nfpm.yaml`**: what is in the deb and the rpm (files, systemd unit,
+  scripts). Three words are filled in before nfpm runs: `${BUILD_DIR}` (a folder
+  with the binary under the name of the program: `${BUILD_DIR}/myprog`),
+  `${VERSION}` (the tag without the `v`) and `${ARCH}` (`amd64` or `arm64`).
+- **`packaging/appimage/`**: `myprog.desktop`, an icon `myprog.png` or
+  `myprog.svg`, and optionally `AppRun`; without it `AppRun` is a link to the
+  binary.
+
+| Kind | Made for | File | Tool (pinned by version and SHA-256) |
+|---|---|---|---|
+| deb | linux/amd64, linux/arm64 | `<name>_<version>_<arch>.deb` | nfpm 2.49.2 |
+| rpm | linux/amd64, linux/arm64 | `<name>-<version>-1.<arch>.rpm` | nfpm 2.49.2 |
+| AppImage | linux/amd64, linux/arm64 | `<name>-<version>-<x86_64 or aarch64>.AppImage` | appimagetool 1.9.1 and the AppImage runtime 20251108 |
+
+Every file gets the time of the commit (`SOURCE_DATE_EPOCH`). The tools are
+downloaded during the release and checked against the sums in `package.py`
+before they run; a different file stops the release. Limits: one binary per
+package (a program with two binaries, such as hsmgate, keeps its own builder for
+now); `release-program.yml` has no such input yet (its files are built by the
+caller, so the caller makes the packages and passes them as `files`).
 
 ## Verify a release made by these workflows
 

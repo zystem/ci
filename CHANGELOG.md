@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `tools/package.py` and `release-go.yml`: the input `packages` (`deb`, `rpm`,
+  `appimage`, separated by spaces; default empty) makes the packages of the
+  linux/amd64 and linux/arm64 binaries from the same bytes as the archive, twice
+  (the two runs must be the same bytes), and attests, lists and verifies them
+  like the other files. The inputs `nfpm-config` (default `packaging/nfpm.yaml`)
+  and `appimage-dir` (default `packaging/appimage`). nfpm 2.49.2, appimagetool
+  1.9.1 and the AppImage runtime 20251108 are pinned by SHA-256.
+- The CI of this repository builds, packs and runs the packages of the fixture
+  `testdata/gomod` (the new job `packages`).
+
 ## 0.1.2
 
 - `fuzz-pr-libfuzzer.yml`: sets `vm.mmap_rnd_bits` to 28 on the runner before
