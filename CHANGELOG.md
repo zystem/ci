@@ -1,31 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
+
+New reusable workflows, and packages in `release-go.yml`. Callers keep working
+without change: every new input is off or empty by default.
 
 - `nph.yml` and `tools/nph_check.py`: the Nim files under the given `paths` must
   be formatted by nph v0.7.0 (linux x64, pinned by SHA-256); one JUnit test case
   per file, the verdict read from the JUnit XML, no input that skips a file.
-
-- `tools/package.py`: the time of a link (the `AppRun` of an AppImage) is set to
-  the time of the commit too; it was left as it was made, one second apart
-  between two runs (found by a test that failed now and then).
-
 - `nim-analyzer.yml` and `tools/nim_analyzer.py`: nim-analyzer 0.2.0 (the image,
   pinned by digest) on the project files of a Nim project; SARIF to code
   scanning, JUnit XML and SARIF as the artifact `nim-analyzer`, the verdict read
   from the JUnit XML. Inputs `project`, `deps-script`, `args` (`-d:`,
   `--define:`, `--path:` only), `category`, `upload-sarif`. No input switches a
-  rule or the fail level.
-
-- `tools/package.py` and `release-go.yml`: the input `packages` (`deb`, `rpm`,
+  rule or the fail level. The job needs `security-events: write`.
+- `release-go.yml`, `tools/package.py`: the input `packages` (`deb`, `rpm`,
   `appimage`, separated by spaces; default empty) makes the packages of the
   linux/amd64 and linux/arm64 binaries from the same bytes as the archive, twice
   (the two runs must be the same bytes), and attests, lists and verifies them
   like the other files. The inputs `nfpm-config` (default `packaging/nfpm.yaml`)
   and `appimage-dir` (default `packaging/appimage`). nfpm 2.49.2, appimagetool
   1.9.1 and the AppImage runtime 20251108 are pinned by SHA-256.
-- The CI of this repository builds, packs and runs the packages of the fixture
-  `testdata/gomod` (the new job `packages`).
+- `scorecard.yml`: `github/codeql-action/upload-sarif` 4.39.7 (was 4.39.6).
+- The CI of this repository runs the new tools for real: the fixture
+  `testdata/gomod` is packed and run (`packages`), `testdata/nim` is checked by
+  nph and by nim-analyzer.
 
 ## 0.1.2
 
