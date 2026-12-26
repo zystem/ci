@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=gomod
+Comment=The fixture program of zystem/ci
+Exec=gomod
+Icon=gomod
+Terminal=true
+Categories=Utility;
