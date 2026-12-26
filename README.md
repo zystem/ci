@@ -30,6 +30,7 @@ caller repository                          zystem/ci @ <sha>
 | [`release-library.yml`](.github/workflows/release-library.yml) | the tag must be annotated, SSH-signed by a key of the caller's allowed signers, on the default branch; a release with notes and **no files** | `contents: write` |
 | [`release-program.yml`](.github/workflows/release-program.yml) | files from an artifact of the caller (and images it pushed): provenance per file (`<file>.intoto.jsonl`), SPDX SBOM + SBOM attestation, `SHA256SUMS` + `SHA256SUMS.sigstore.json`, cosign + provenance of each image, then `gh attestation verify` of everything | `contents: write`, `id-token: write`, `attestations: write`, `packages: write` |
 | [`nim-analyzer.yml`](.github/workflows/nim-analyzer.yml) | nim-analyzer on the project files of a Nim project: SARIF to code scanning, JUnit XML and SARIF as an artifact, the verdict from the JUnit XML (next release, see [nim-analyzer](#nim-analyzer-nim-projects)) | `contents: read`, `security-events: write` |
+| [`nph.yml`](.github/workflows/nph.yml) | the Nim files of a project are formatted by nph (the style of the Nim projects): nph v0.7.0 pinned by SHA-256, one JUnit test case per file, no input skips a file (next release) | `contents: read` |
 | [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too), OpenVEX (`openvex: true`) and deb, rpm and AppImage (`packages`, next release, see [Packages](#packages-deb-rpm-appimage)) | `contents: write`, `id-token: write`, `attestations: write` |
 
 Each file starts with a comment that shows how to call it and lists its
@@ -329,6 +330,30 @@ before they run; a different file stops the release. Limits: one binary per
 package (a program with two binaries, such as hsmgate, keeps its own builder for
 now); `release-program.yml` has no such input yet (its files are built by the
 caller, so the caller makes the packages and passes them as `files`).
+
+## nph (the code style of Nim projects)
+
+*In `main`, not in a release yet.*
+
+```yaml
+jobs:
+  nph:
+    uses: zystem/ci/.github/workflows/nph.yml@<hash> # vX.Y.Z
+    with:
+      paths: src tests          # files or folders, separated by spaces
+```
+
+`tools/nph_check.py` runs `nph --check` on every `.nim` and `.nims` file under
+the paths and writes one JUnit test case per file; the verdict is read from the
+JUnit XML. The required check is named `<the job above> / nph`. A file that nph
+would change is formatted with `nph FILE`: nothing is skipped. This is the check
+behind the OpenSSF criterion `coding_standards_enforced` of the Nim projects.
+
+Run: the tests of `tools/nph_check.py` with a fake `nph`. Not run on this
+machine: the real nph (the CI job `nph` of this repository is its first run,
+including the option `--check`, which is taken from nph's own help and not yet
+confirmed by a run here), and nph on any project's code, where a first
+formatting commit may be needed.
 
 ## nim-analyzer (Nim projects)
 

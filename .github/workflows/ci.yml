@@ -174,3 +174,10 @@ jobs:
           name: nim-analyzer-fixture
           path: ${{ github.workspace }}/nim-analyzer-out
           if-no-files-found: error
+
+  # nph.yml for real on the fixture: the pinned nph is downloaded and checked, and the Nim files of
+  # testdata/nim must be formatted (a file that is not formatted fails the job)
+  nph:
+    uses: ./.github/workflows/nph.yml
+    with:
+      paths: testdata/nim

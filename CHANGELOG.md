@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `nph.yml` and `tools/nph_check.py`: the Nim files under the given `paths` must
+  be formatted by nph v0.7.0 (linux x64, pinned by SHA-256); one JUnit test case
+  per file, the verdict read from the JUnit XML, no input that skips a file.
+
 - `tools/package.py`: the time of a link (the `AppRun` of an AppImage) is set to
   the time of the commit too; it was left as it was made, one second apart
   between two runs (found by a test that failed now and then).
