@@ -29,9 +29,9 @@ caller repository                          zystem/ci @ <sha>
 | [`fuzz-pr-libfuzzer.yml`](.github/workflows/fuzz-pr-libfuzzer.yml) | short fuzz run of C/Nim libFuzzer targets through `tools/fuzz.py`, on the runner or in the caller's Docker image | `contents: read` |
 | [`release-library.yml`](.github/workflows/release-library.yml) | the tag must be annotated, SSH-signed by a key of the caller's allowed signers, on the default branch; a release with notes and **no files** | `contents: write` |
 | [`release-program.yml`](.github/workflows/release-program.yml) | files from an artifact of the caller (and images it pushed): provenance per file (`<file>.intoto.jsonl`), SPDX SBOM + SBOM attestation, `SHA256SUMS` + `SHA256SUMS.sigstore.json`, cosign + provenance of each image, then `gh attestation verify` of everything | `contents: write`, `id-token: write`, `attestations: write`, `packages: write` |
-| [`nim-analyzer.yml`](.github/workflows/nim-analyzer.yml) | nim-analyzer on the project files of a Nim project: SARIF to code scanning, JUnit XML and SARIF as an artifact, the verdict from the JUnit XML (next release, see [nim-analyzer](#nim-analyzer-nim-projects)) | `contents: read`, `security-events: write` |
-| [`nph.yml`](.github/workflows/nph.yml) | the Nim files of a project are formatted by nph (the style of the Nim projects): nph v0.7.0 pinned by SHA-256, one JUnit test case per file, no input skips a file (next release) | `contents: read` |
-| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too), OpenVEX (`openvex: true`) and deb, rpm and AppImage (`packages`, next release, see [Packages](#packages-deb-rpm-appimage)) | `contents: write`, `id-token: write`, `attestations: write` |
+| [`nim-analyzer.yml`](.github/workflows/nim-analyzer.yml) | nim-analyzer on the project files of a Nim project: SARIF to code scanning, JUnit XML and SARIF as an artifact, the verdict from the JUnit XML (since v0.1.3, see [nim-analyzer](#nim-analyzer-nim-projects)) | `contents: read`, `security-events: write` |
+| [`nph.yml`](.github/workflows/nph.yml) | the Nim files of a project are formatted by nph (the style of the Nim projects): nph v0.7.0 pinned by SHA-256, one JUnit test case per file, no input skips a file (since v0.1.3) | `contents: read` |
+| [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too), OpenVEX (`openvex: true`) and deb, rpm and AppImage (`packages`, since v0.1.3, see [Packages](#packages-deb-rpm-appimage)) | `contents: write`, `id-token: write`, `attestations: write` |
 
 Each file starts with a comment that shows how to call it and lists its
 inputs. The fuzz workflows run the contract every repository has:
@@ -289,7 +289,7 @@ zystem/ci session; a project does not keep its own patched copy.
 
 ## Packages (deb, rpm, AppImage)
 
-*In `main`, not in a release yet (the blocks above are v0.1.2 and do not have it).*
+*Since v0.1.3 (the blocks above are v0.1.2 and do not have it).*
 
 A program that a person runs on a host (not a cluster service, not a library)
 publishes, next to the binary, a deb, an rpm and an AppImage. `release-go.yml`
@@ -333,7 +333,7 @@ caller, so the caller makes the packages and passes them as `files`).
 
 ## nph (the code style of Nim projects)
 
-*In `main`, not in a release yet.*
+*Since v0.1.3.*
 
 ```yaml
 jobs:
@@ -357,7 +357,7 @@ formatting commit may be needed.
 
 ## nim-analyzer (Nim projects)
 
-*In `main`, not in a release yet.*
+*Since v0.1.3.*
 
 Every Nim project runs the owner's analyser on its own code, on each pull request
 and on the default branch. `nim-analyzer.yml` runs the image
