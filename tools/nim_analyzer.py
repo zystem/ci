@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Runs nim-analyzer (the owner's static analyser of Nim code) in its image and checks what it wrote.
+
+Used by nim-analyzer.yml. docker is started with an argument list, never through a shell.
+
+  deps   run a script of the caller's repository that puts the nimble packages
+         of the project into a folder (the environment variable NIM_ANALYZER_DEPS)
+  run    analyse each project file; SARIF 2.1.0 and JUnit XML go to the output
+         folder; the verdict is the analyser's exit code (0 nothing found, 1
+         findings, 2 the analysis is incomplete, 3 internal error) and the result
+         files: one that is missing or not readable is a failure even when the
+         exit code is 0
+
+No option turns a rule or a file off and --fail-level stays at its default: a
+finding is mended in the code. The compiler options that may be given are -d:X,
+--define:X and --path:DIR (relative to the repository).
+
+The image holds the analyser and the Nim 2.4.2 toolchain it checks code with, so
+the Nim of the runner does not matter; the project must compile with Nim 2.4.2,
+or the analysis is incomplete (exit code 2).
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+# Pinned by digest. One place: a project gets a new analyser by taking a new zystem/ci.
+IMAGE = ("ghcr.io/zystem/nim-analyzer:0.2.0@"
+         "sha256:7cfa10083c6db2a1d6f9c1c6663c893fb75048fced32e627eded5198ca819378")
+
+PROJECT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.nim$")
+DEFINE = re.compile(r"^(-d|--define):[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.-]*)?$")
+PATH_OPT = re.compile(r"^--path:[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+
+
+class Fail(Exception):
+    pass
+
+
+def run(cmd, **kw):
+    print("+ " + " ".join(str(c) for c in cmd), flush=True)
+    return subprocess.run([str(c) for c in cmd], check=False, **kw)
+
+
+def inside(src, relative, what):
+    """The path as a file or folder inside the checkout; refuses anything else."""
+    root = Path(src).resolve()
+    if not relative or relative.startswith("-") or Path(relative).is_absolute():
+        raise Fail("%s must be a path inside the repository: %r" % (what, relative))
+    p = (root / relative).resolve()
+    if p != root and root not in p.parents:
+        raise Fail("%s is outside the repository: %r" % (what, relative))
+    return p
+
+
+def projects(text, src):
+    files = text.split()
+    if not files:
+        raise Fail("no project file")
+    for f in files:
+        if not PROJECT.match(f) or ".." in Path(f).parts:
+            raise Fail("project file is not valid: %r" % f)
+        if not inside(src, f, "project file").is_file():
+            raise Fail("project file %s does not exist" % f)
+    return files
+
+
+def compiler_options(text, src):
+    """-d:X, --define:X and --path:DIR only; nothing that could switch a check off."""
+    out = []
+    for opt in text.split():
+        if DEFINE.match(opt):
+            out.append(opt)
+        elif PATH_OPT.match(opt):
+            out.append("--path:/w/" + str(inside(src, opt.split(":", 1)[1], "--path").relative_to(Path(src).resolve())))
+        else:
+            raise Fail("compiler option %r is not allowed (only -d:X, --define:X, --path:DIR)" % opt)
+    return out
+
+
+def docker_args(src, out, deps, files, options, uid, gid):
+    """One `docker run` per project file: the checkout read-only at /w, the output folder at /out."""
+    cmds = []
+    paths = []
+    if deps:
+        paths = ["--path:/deps/" + d.name for d in sorted(Path(deps).iterdir()) if d.is_dir()]
+    for i, f in enumerate(files):
+        base = "nim-analyzer-%d" % i if len(files) > 1 else "nim-analyzer"
+        cmd = ["docker", "run", "--rm", "--read-only", "--tmpfs", "/tmp", "-u", "%d:%d" % (uid, gid),
+               "-e", "HOME=/tmp", "-v", "%s:/w:ro" % Path(src).resolve(), "-v", "%s:/out" % Path(out).resolve()]
+        if deps:
+            cmd += ["-v", "%s:/deps:ro" % Path(deps).resolve()]
+        cmd += ["-w", "/w", IMAGE, "--root:/w", "--sarif:/out/%s.sarif" % base, "--junit:/out/%s.xml" % base,
+                *options, *paths, f]
+        cmds.append((f, base, cmd))
+    return cmds
+
+
+def check_results(out, base):
+    """Problems with the two result files of one run (empty when both are good)."""
+    problems = []
+    xml_path, sarif_path = Path(out) / (base + ".xml"), Path(out) / (base + ".sarif")
+    try:
+        root = ET.parse(xml_path).getroot()
+        suite = root.find("testsuite") if root.tag == "testsuites" else root
+        if suite is None or int(suite.get("tests", "0")) == 0:
+            problems.append("%s has no test cases" % xml_path.name)
+    except (OSError, ET.ParseError, ValueError) as e:
+        problems.append("%s cannot be read: %s" % (xml_path.name, e))
+    try:
+        sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+        if sarif.get("version") != "2.1.0":
+            problems.append("%s is version %r, not 2.1.0" % (sarif_path.name, sarif.get("version")))
+    except (OSError, ValueError) as e:
+        problems.append("%s cannot be read: %s" % (sarif_path.name, e))
+    return problems
+
+
+def cmd_deps(a):
+    script = inside(a.src, a.script, "deps script")
+    if script.suffix != ".py" or not script.is_file():
+        raise Fail("the deps script must be a .py file of the repository: %r" % a.script)
+    out = Path(a.dir)
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, NIM_ANALYZER_DEPS=str(out.resolve()))
+    if run([sys.executable, "-I", script], cwd=a.src, env=env).returncode != 0:
+        raise Fail("%s failed" % a.script)
+    if not any(p.is_dir() for p in out.iterdir()):
+        raise Fail("%s put no package into %s" % (a.script, out))
+    return 0
+
+
+def cmd_run(a):
+    files = projects(a.project, a.src)
+    options = compiler_options(a.args, a.src)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    deps = a.deps if a.deps and Path(a.deps).is_dir() else None
+    verdict = 0
+    for f, base, cmd in docker_args(a.src, out, deps, files, options, os.getuid(), os.getgid()):
+        code = run(cmd).returncode
+        problems = check_results(out, base)
+        for p in problems:
+            print("FAIL: %s: %s" % (f, p), file=sys.stderr)
+        if code != 0:
+            print("nim-analyzer on %s: exit code %d (%s)" % (f, code, {
+                1: "findings", 2: "the analysis is incomplete", 3: "internal error"}.get(code, "failed")),
+                file=sys.stderr)
+        verdict = max(verdict, code, 1 if problems else 0)
+    return verdict
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("deps", help="run the script of the caller that puts the packages into a folder")
+    d.add_argument("--src", required=True)
+    d.add_argument("--script", required=True)
+    d.add_argument("--dir", required=True)
+    d.set_defaults(func=cmd_deps)
+    r = sub.add_parser("run", help="analyse the project files")
+    r.add_argument("--src", required=True, help="the checkout")
+    r.add_argument("--project", required=True, help="project files relative to --src, separated by spaces")
+    r.add_argument("--args", default="", help="compiler options: -d:X --define:X --path:DIR")
+    r.add_argument("--deps", default="", help="a folder of nimble packages (each a folder), mounted read-only")
+    r.add_argument("--out", required=True, help="SARIF and JUnit XML go here")
+    r.set_defaults(func=cmd_run)
+    return p
+
+
+def main(argv):
+    a = parser().parse_args(argv)
+    try:
+        return a.func(a)
+    except (Fail, OSError, ValueError) as e:
+        print("FAIL: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

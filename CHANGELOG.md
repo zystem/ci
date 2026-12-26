@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `tools/package.py`: the time of a link (the `AppRun` of an AppImage) is set to
+  the time of the commit too; it was left as it was made, one second apart
+  between two runs (found by a test that failed now and then).
+
+- `nim-analyzer.yml` and `tools/nim_analyzer.py`: nim-analyzer 0.2.0 (the image,
+  pinned by digest) on the project files of a Nim project; SARIF to code
+  scanning, JUnit XML and SARIF as the artifact `nim-analyzer`, the verdict read
+  from the JUnit XML. Inputs `project`, `deps-script`, `args` (`-d:`,
+  `--define:`, `--path:` only), `category`, `upload-sarif`. No input switches a
+  rule or the fail level.
+
 - `tools/package.py` and `release-go.yml`: the input `packages` (`deb`, `rpm`,
   `appimage`, separated by spaces; default empty) makes the packages of the
   linux/amd64 and linux/arm64 binaries from the same bytes as the archive, twice

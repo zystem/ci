@@ -1,0 +1,107 @@
+name: nim-analyzer
+
+# Reusable: runs nim-analyzer (the owner's static analyser of Nim code, image
+# ghcr.io/zystem/nim-analyzer, pinned by digest in tools/nim_analyzer.py) on the
+# caller's project files. SARIF 2.1.0 goes to GitHub code scanning, the JUnit XML
+# and the SARIF are kept as the artifact `nim-analyzer`, and the verdict is read
+# from the JUnit XML (a result file that is missing or cut fails the job even
+# when the exit code is 0). A finding is mended in the code: no rule, file or
+# level is switched off, and --fail-level is not an input.
+#
+# The image holds the Nim 2.4.2 toolchain the analyser checks code with, so the
+# Nim of the runner does not matter; the project must compile with Nim 2.4.2, or
+# the analysis is incomplete (exit code 2) and the job fails.
+#
+# The nimble packages of the project: `deps-script` is a .py file of the caller's
+# repository; it puts each package into its own folder under $NIM_ANALYZER_DEPS
+# (how it gets them is the project's own business: pins, nimble.lock).
+#
+#   jobs:
+#     nim-analyzer:
+#       permissions:
+#         contents: read
+#         security-events: write
+#       uses: zystem/ci/.github/workflows/nim-analyzer.yml@<sha> # vX.Y.Z
+#       with:
+#         project: src/myproject.nim
+#         # deps-script: tools/analyzer_deps.py
+#         # args: -d:ssl
+#
+# The job is called `nim-analyzer`, so a required check is named
+# `<the caller's job> / nim-analyzer`.
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: The project files to analyse, relative to the repository, separated by spaces (src/myproject.nim).
+        type: string
+        required: true
+      deps-script:
+        description: A .py file of the repository that puts the nimble packages into $NIM_ANALYZER_DEPS (one folder each). Empty = no packages.
+        type: string
+        default: ""
+      args:
+        description: Compiler options, separated by spaces; only -d:X, --define:X and --path:DIR are accepted.
+        type: string
+        default: ""
+      category:
+        description: The category of the SARIF in code scanning.
+        type: string
+        default: nim-analyzer
+      upload-sarif:
+        description: Upload the SARIF to code scanning (a token that cannot write security events, such as a fork's, needs false).
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  nim-analyzer:
+    name: nim-analyzer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # the SARIF upload
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+      - name: The nimble packages of the project
+        if: inputs.deps-script != ''
+        env:
+          SCRIPT: ${{ inputs.deps-script }}
+        run: python3 -I ci/tools/nim_analyzer.py deps --src=src --script="$SCRIPT" --dir="$RUNNER_TEMP/nim-analyzer-deps"
+      - name: nim-analyzer
+        env:
+          PROJECT: ${{ inputs.project }}
+          ARGS: ${{ inputs.args }}
+          DEPS: ${{ inputs.deps-script != '' && format('{0}/nim-analyzer-deps', runner.temp) || '' }}
+        run: >-
+          python3 -I ci/tools/nim_analyzer.py run --src=src --project="$PROJECT" --args="$ARGS"
+          --deps="$DEPS" --out="$GITHUB_WORKSPACE/nim-analyzer-out"
+      - name: The verdict from the JUnit XML
+        if: ${{ !cancelled() }}
+        run: python3 -I ci/tools/junit_check.py "$GITHUB_WORKSPACE/nim-analyzer-out"
+      # hashFiles looks only inside the workspace, so the output folder is there
+      - name: SARIF to code scanning
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out
+          category: ${{ inputs.category }}
+      - name: Keep the SARIF and the JUnit XML
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nim-analyzer
+          path: ${{ github.workspace }}/nim-analyzer-out
+          if-no-files-found: error

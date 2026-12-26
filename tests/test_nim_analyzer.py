@@ -1,0 +1,139 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import nim_analyzer as na
+
+# a fake docker: it reads --sarif:/out/X and --junit:/out/X from the arguments and writes them into the folder
+# that is mounted at /out; FAKE_EXIT is its exit code, FAKE_BAD says what to write wrong
+FAKE_DOCKER = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+out = [x.split(":", 1)[0] for x in a if x.startswith("-v") or ":/out" in x and not x.startswith("--")]
+mount = [x for x in a if x.endswith(":/out")][0].split(":")[0]
+sarif = [x for x in a if x.startswith("--sarif:")][0].split("/out/")[1]
+junit = [x for x in a if x.startswith("--junit:")][0].split("/out/")[1]
+bad = os.environ.get("FAKE_BAD", "")
+if bad != "nosarif":
+    open(os.path.join(mount, sarif), "w").write('{"version": "%s", "runs": []}' % ("2.0.0" if bad == "badsarif" else "2.1.0"))
+if bad != "noxml":
+    open(os.path.join(mount, junit), "w").write("<testsuite tests='%d'></testsuite>" % (0 if bad == "emptyxml" else 3))
+open(os.path.join(mount, "args.txt"), "a").write(" ".join(a) + "\\n")
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+"""
+
+
+def quiet(fn, *args):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*args)
+
+
+class Tree(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.src = self.root / "src"
+        (self.src / "src").mkdir(parents=True)
+        (self.src / "src/lib.nim").write_text("echo 1\n")
+        (self.src / "src/app.nim").write_text("echo 2\n")
+        (self.src / "tools").mkdir()
+        (self.src / "tools/deps.py").write_text(
+            "import os, pathlib\npathlib.Path(os.environ['NIM_ANALYZER_DEPS'], 'pkg-1.0').mkdir()\n")
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        (bindir / "docker").write_text(FAKE_DOCKER)
+        (bindir / "docker").chmod(0o755)
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(bindir) + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+        self.out = self.root / "out"
+        for k in ("FAKE_EXIT", "FAKE_BAD"):
+            self.addCleanup(os.environ.pop, k, None)
+
+    def run_(self, project="src/lib.nim", **kw):
+        argv = ["run", "--src=" + str(self.src), "--project=" + project, "--out=" + str(self.out)]
+        for k, v in kw.items():
+            argv.append("--%s=%s" % (k, v))
+        return quiet(na.main, argv)
+
+
+class Run(Tree):
+    def test_clean_run(self):
+        self.assertEqual(self.run_(), 0)
+        self.assertTrue((self.out / "nim-analyzer.sarif").is_file())
+        line = (self.out / "args.txt").read_text()
+        for part in ("--read-only", "--tmpfs /tmp", "-e HOME=/tmp", ":/w:ro", ":/out",
+                     na.IMAGE, "--root:/w", "src/lib.nim"):
+            self.assertIn(part, line)
+        self.assertNotIn("--fail-level", line)
+
+    def test_exit_codes_are_the_verdict(self):
+        for code in (1, 2, 3):
+            os.environ["FAKE_EXIT"] = str(code)
+            self.assertEqual(self.run_(), code)
+
+    def test_a_missing_or_wrong_result_file_fails_with_exit_zero(self):
+        for bad in ("nosarif", "noxml", "badsarif", "emptyxml"):
+            os.environ["FAKE_BAD"] = bad
+            shutil.rmtree(self.out, ignore_errors=True)   # a file of an earlier run must not count
+            self.assertEqual(self.run_(), 1, bad)
+
+    def test_several_projects_get_their_own_files(self):
+        self.assertEqual(self.run_("src/lib.nim src/app.nim"), 0)
+        self.assertEqual(sorted(p.name for p in self.out.glob("*.sarif")), ["nim-analyzer-0.sarif", "nim-analyzer-1.sarif"])
+
+    def test_the_worst_exit_code_wins(self):
+        os.environ["FAKE_EXIT"] = "1"
+        self.assertEqual(self.run_("src/lib.nim src/app.nim"), 1)
+
+    def test_deps_and_options(self):
+        deps = self.root / "deps"
+        (deps / "pkg-1.0").mkdir(parents=True)
+        (deps / "stray-file").write_text("x")
+        self.assertEqual(self.run_(deps=str(deps), args="-d:ssl --path:src"), 0)
+        line = (self.out / "args.txt").read_text()
+        self.assertIn("%s:/deps:ro" % deps.resolve(), line)
+        self.assertIn("--path:/deps/pkg-1.0", line)
+        self.assertNotIn("stray-file", line)
+        self.assertIn("-d:ssl", line)
+        self.assertIn("--path:/w/src", line)
+
+    def test_bad_inputs(self):
+        bad_projects = ["", "src/nope.nim", "../x.nim", "/etc/x.nim", "-x.nim", "src/lib.nims", "src/lib.nim;ls"]
+        for p in bad_projects:
+            self.assertEqual(self.run_(p), 1, p)
+        for opt in ("--fail-level:error", "--root:/", "--nim-prefix:/x", "--include-dir:/", "-d:x;y",
+                    "--path:../x", "--path:/etc", "--sarif:/x"):
+            self.assertEqual(self.run_(args=opt), 1, opt)
+
+
+class Deps(Tree):
+    def test_script_fills_the_folder(self):
+        d = self.root / "d"
+        self.assertEqual(quiet(na.main, ["deps", "--src", str(self.src), "--script", "tools/deps.py", "--dir", str(d)]), 0)
+        self.assertTrue((d / "pkg-1.0").is_dir())
+
+    def test_only_a_py_file_of_the_repository(self):
+        for script in ("../x.py", "/etc/x.py", "tools/none.py", "src/lib.nim", "-x.py", ""):
+            self.assertEqual(quiet(na.main, ["deps", "--src=" + str(self.src), "--script=" + script,
+                                             "--dir=" + str(self.root / "d")]), 1, script)
+
+    def test_a_script_that_puts_nothing_fails(self):
+        (self.src / "tools/none.py").write_text("pass\n")
+        self.assertEqual(quiet(na.main, ["deps", "--src", str(self.src), "--script", "tools/none.py",
+                                         "--dir", str(self.root / "d")]), 1)
+
+
+class Pieces(unittest.TestCase):
+    def test_image_is_pinned_by_digest(self):
+        self.assertRegex(na.IMAGE, r"^ghcr\.io/zystem/nim-analyzer:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -151,3 +151,26 @@ jobs:
           name: packages
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
+
+  # tools/nim_analyzer.py for real: the pinned image of nim-analyzer on a fixture with nothing to find.
+  # nim-analyzer.yml itself is not called here (it asks for security-events: write, which the release
+  # of this repository does not give to ci.yml); a project calls it, and the first one is nim-analyzer
+  nim-analyzer:
+    name: nim-analyzer (tools/nim_analyzer.py)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: nim-analyzer
+        run: python3 -I tools/nim_analyzer.py run --src=testdata/nim --project=clean.nim --out="$GITHUB_WORKSPACE/nim-analyzer-out"
+      - name: The verdict from the JUnit XML
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/junit_check.py "$GITHUB_WORKSPACE/nim-analyzer-out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: nim-analyzer-fixture
+          path: ${{ github.workspace }}/nim-analyzer-out
+          if-no-files-found: error

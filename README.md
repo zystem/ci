@@ -29,6 +29,7 @@ caller repository                          zystem/ci @ <sha>
 | [`fuzz-pr-libfuzzer.yml`](.github/workflows/fuzz-pr-libfuzzer.yml) | short fuzz run of C/Nim libFuzzer targets through `tools/fuzz.py`, on the runner or in the caller's Docker image | `contents: read` |
 | [`release-library.yml`](.github/workflows/release-library.yml) | the tag must be annotated, SSH-signed by a key of the caller's allowed signers, on the default branch; a release with notes and **no files** | `contents: write` |
 | [`release-program.yml`](.github/workflows/release-program.yml) | files from an artifact of the caller (and images it pushed): provenance per file (`<file>.intoto.jsonl`), SPDX SBOM + SBOM attestation, `SHA256SUMS` + `SHA256SUMS.sigstore.json`, cosign + provenance of each image, then `gh attestation verify` of everything | `contents: write`, `id-token: write`, `attestations: write`, `packages: write` |
+| [`nim-analyzer.yml`](.github/workflows/nim-analyzer.yml) | nim-analyzer on the project files of a Nim project: SARIF to code scanning, JUnit XML and SARIF as an artifact, the verdict from the JUnit XML (next release, see [nim-analyzer](#nim-analyzer-nim-projects)) | `contents: read`, `security-events: write` |
 | [`release-go.yml`](.github/workflows/release-go.yml) | as release-program, but builds the Go program itself, in the same job, with the one release command line, each platform twice (the bytes must match); optional CycloneDX SBOM (`cyclonedx: true`, attested too), OpenVEX (`openvex: true`) and deb, rpm and AppImage (`packages`, next release, see [Packages](#packages-deb-rpm-appimage)) | `contents: write`, `id-token: write`, `attestations: write` |
 
 Each file starts with a comment that shows how to call it and lists its
@@ -328,6 +329,44 @@ before they run; a different file stops the release. Limits: one binary per
 package (a program with two binaries, such as hsmgate, keeps its own builder for
 now); `release-program.yml` has no such input yet (its files are built by the
 caller, so the caller makes the packages and passes them as `files`).
+
+## nim-analyzer (Nim projects)
+
+*In `main`, not in a release yet.*
+
+Every Nim project runs the owner's analyser on its own code, on each pull request
+and on the default branch. `nim-analyzer.yml` runs the image
+`ghcr.io/zystem/nim-analyzer` (pinned by digest in
+[`tools/nim_analyzer.py`](tools/nim_analyzer.py), so a project takes a new
+analyser with a new `zystem/ci`) and does not change a rule: a finding is mended
+in the code, `--fail-level` is not an input, and the compiler options that are
+accepted are `-d:X`, `--define:X` and `--path:DIR` only.
+
+```yaml
+jobs:
+  nim-analyzer:
+    permissions:
+      contents: read
+      security-events: write
+    uses: zystem/ci/.github/workflows/nim-analyzer.yml@<hash> # vX.Y.Z
+    with:
+      project: src/myproject.nim            # files separated by spaces
+      # deps-script: tools/analyzer_deps.py # puts each nimble package into its own folder under $NIM_ANALYZER_DEPS
+      # args: -d:ssl
+```
+
+The required check is named `<the job above> / nim-analyzer`. The result is the
+SARIF in code scanning, the artifact `nim-analyzer` (SARIF and JUnit XML), and a
+verdict read from the JUnit XML: a result file that is missing, cut, or empty
+fails the job even when the exit code is 0. Exit code 1 is findings, 2 is an
+incomplete analysis (the project does not compile with the Nim 2.4.2 of the
+image: the job fails, nothing is dropped in silence), 3 is an internal error.
+
+Not run: the workflow itself (CI of this repository runs `tools/nim_analyzer.py`
+on a fixture with the real image, but not the workflow, which asks for
+`security-events: write`); `deps-script` with real packages; the SARIF upload of
+more than one project file; a pull request of a fork or of Dependabot, whose
+token cannot write security events (use `upload-sarif: false`).
 
 ## Verify a release made by these workflows
 
