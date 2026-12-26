@@ -49,7 +49,7 @@ a missing or cut file, a failed target, or a target that measured less than
 ```yaml
 jobs:
   go-checks:
-    uses: zystem/ci/.github/workflows/go-checks.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/go-checks.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
 ```
 
 - Always the full commit hash, with the version as a comment. A tag or a
@@ -112,7 +112,7 @@ jobs:
 - Every step is one program with its arguments; the logic is in the Python
   helpers of `tools/`, run with `python3 -I`, tested in CI with JUnit XML.
 
-## Copy these blocks (v0.1.2)
+## Copy these blocks (v0.1.3)
 
 The one source of the `uses:` lines for every project. Copy the block, keep the
 caller's job id as written (the required check is `<job id> / <job name>`), and
@@ -129,7 +129,7 @@ permissions:
   contents: read
 jobs:
   dco:
-    uses: zystem/ci/.github/workflows/dco.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/dco.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
 ```
 
 **scorecard.yml** (a minute of the project's own, not :00; no required check):
@@ -150,7 +150,7 @@ jobs:
       id-token: write
       contents: read
       actions: read
-    uses: zystem/ci/.github/workflows/scorecard.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/scorecard.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
 ```
 
 **go-checks**, a job of the project's CI (Go only; required checks
@@ -159,7 +159,7 @@ its `.golangci.yml`):
 
 ```yaml
   go-checks:
-    uses: zystem/ci/.github/workflows/go-checks.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/go-checks.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       working-directory: .   # the folder of go.mod
 ```
@@ -178,7 +178,7 @@ permissions:
   contents: read
 jobs:
   fuzz:
-    uses: zystem/ci/.github/workflows/fuzz-pr-go.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/fuzz-pr-go.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       seconds: 300
       cache: true   # only when tools/fuzz.py knows --cache
@@ -194,7 +194,7 @@ permissions:
   contents: read
 jobs:
   fuzz:
-    uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       seconds: 300
       dockerfile: tools/fuzz/Dockerfile   # or "" for the runner
@@ -218,7 +218,7 @@ jobs:
     needs: test
     permissions:
       contents: write
-    uses: zystem/ci/.github/workflows/release-library.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/release-library.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       allowed-signers: docs/allowed_signers
 ```
@@ -242,7 +242,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: zystem/ci/.github/workflows/release-go.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/release-go.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       name: myprog
       main: ./cmd/myprog
@@ -274,7 +274,7 @@ jobs:
       id-token: write
       attestations: write
       packages: write   # GitHub checks it even when no image is passed
-    uses: zystem/ci/.github/workflows/release-program.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
+    uses: zystem/ci/.github/workflows/release-program.yml@65abc5d0d9ff159c28c8cafa42d6d30c6a44d706 # v0.1.3
     with:
       artifact: dist
       files: |
@@ -289,7 +289,7 @@ zystem/ci session; a project does not keep its own patched copy.
 
 ## Packages (deb, rpm, AppImage)
 
-*Since v0.1.3 (the blocks above are v0.1.2 and do not have it).*
+*Since v0.1.3.*
 
 A program that a person runs on a host (not a cluster service, not a library)
 publishes, next to the binary, a deb, an rpm and an AppImage. `release-go.yml`
