@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `release-program.yml`, `tools/release.py`: the input `sums-name` (default `SHA256SUMS`, so no caller changes) names the signed checksum file; its bundle is `<sums-name>.sigstore.json`. Asked by BearSSL so that every release asset has the version in its name (OpenSSF `OSPS-BR-02.02`). Allowed: letters, digits, `.`, `_`, `-`. `release-go.yml` keeps `SHA256SUMS`.
+
 ## 0.1.3
 
 New reusable workflows, and packages in `release-go.yml`. Callers keep working

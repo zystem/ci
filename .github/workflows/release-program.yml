@@ -7,7 +7,8 @@ name: release-program
 #
 # For each release file: a build provenance attestation (its bundle published
 # as <file>.intoto.jsonl), an SPDX SBOM of the source with an SBOM attestation,
-# and one SHA256SUMS signed with cosign (keyless) as SHA256SUMS.sigstore.json.
+# and one SHA256SUMS signed with cosign (keyless) as SHA256SUMS.sigstore.json
+# (the input `sums-name` renames both).
 # For each image (name@sha256:digest): cosign sign and a provenance
 # attestation pushed to the registry. The job ends with `gh attestation
 # verify` of every file and image and `cosign verify-blob` of SHA256SUMS; a
@@ -53,6 +54,10 @@ on:
         description: The release files, one glob per line, relative to the artifact's root; each must match.
         type: string
         required: true
+      sums-name:
+        description: The name of the signed checksum file; its signature bundle is named <sums-name>.sigstore.json (letters, digits, `.`, `_`, `-`). A caller that must have the version in every asset name gives e.g. SHA256SUMS-1.2.3.
+        type: string
+        default: SHA256SUMS
       images:
         description: Images already pushed to ghcr.io, one name@sha256:<digest> per line (optional).
         type: string
@@ -152,6 +157,7 @@ jobs:
       attestations: write
     env:
       SBOM_NAME: ${{ github.event.repository.name }}-${{ github.ref_name }}.spdx.json
+      SUMS_NAME: ${{ inputs.sums-name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,7 +185,7 @@ jobs:
         id: files
         env:
           FILES: ${{ inputs.files }}
-        run: python3 -I ci/tools/release.py files --dir "$RUNNER_TEMP/dist" --patterns "$FILES" --list "$RUNNER_TEMP/files.txt"
+        run: python3 -I ci/tools/release.py files --dir "$RUNNER_TEMP/dist" --patterns "$FILES" --list "$RUNNER_TEMP/files.txt" --sums-name "$SUMS_NAME"
       - name: SBOM of the source (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -208,17 +214,17 @@ jobs:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: python3 -I ci/tools/release.py bundles --bundle "$BUNDLE" --list "$RUNNER_TEMP/files.txt"
       - name: SHA256SUMS
-        run: python3 -I ci/tools/release.py sums --dir "$RUNNER_TEMP/dist" --list "$RUNNER_TEMP/files.txt" --extra "$RUNNER_TEMP/dist/$SBOM_NAME"
+        run: python3 -I ci/tools/release.py sums --dir "$RUNNER_TEMP/dist" --list "$RUNNER_TEMP/files.txt" --extra "$RUNNER_TEMP/dist/$SBOM_NAME" --sums-name "$SUMS_NAME"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
       - name: Sign SHA256SUMS
-        run: cosign sign-blob --yes --bundle "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json" "$RUNNER_TEMP/dist/SHA256SUMS"
+        run: cosign sign-blob --yes --bundle "$RUNNER_TEMP/dist/$SUMS_NAME.sigstore.json" "$RUNNER_TEMP/dist/$SUMS_NAME"
       - name: Verify every file (a failure stops the release)
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNER: ${{ job.workflow_repository }}/.github/workflows/release-program.yml
-        run: python3 -I ci/tools/release.py verify --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --list "$RUNNER_TEMP/files.txt" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME" --dir "$RUNNER_TEMP/dist"
+        run: python3 -I ci/tools/release.py verify --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --list "$RUNNER_TEMP/files.txt" --sbom "$RUNNER_TEMP/dist/$SBOM_NAME" --dir "$RUNNER_TEMP/dist" --sums-name "$SUMS_NAME"
       - name: GitHub release
         working-directory: src
         env:
@@ -231,4 +237,4 @@ jobs:
           python3 -I ../ci/tools/release.py publish --tag "$TAG" --repo "$GITHUB_REPOSITORY"
           --notes "$NOTES" --changelog "$CHANGELOG" --images "$IMAGES"
           --list "$RUNNER_TEMP/files.txt" --with-bundles
-          --extra "$RUNNER_TEMP/dist/$SBOM_NAME" "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/dist/SHA256SUMS.sigstore.json"
+          --extra "$RUNNER_TEMP/dist/$SBOM_NAME" "$RUNNER_TEMP/dist/$SUMS_NAME" "$RUNNER_TEMP/dist/$SUMS_NAME.sigstore.json"

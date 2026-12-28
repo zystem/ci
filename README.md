@@ -408,6 +408,12 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
 sha256sum -c SHA256SUMS
 ```
 
+For `release-program.yml` the input `sums-name` (default `SHA256SUMS`) renames
+the checksum file, and its bundle becomes `<sums-name>.sigstore.json`. With
+`sums-name: SHA256SUMS-1.2.3` the two commands above read
+`--bundle SHA256SUMS-1.2.3.sigstore.json … SHA256SUMS-1.2.3` and
+`sha256sum -c SHA256SUMS-1.2.3`. Not run on a real release yet.
+
 With `cyclonedx: true` the CycloneDX SBOM is attested as well:
 
 ```
