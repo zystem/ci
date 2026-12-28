@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `nim-analyzer.yml`, `tools/nim_analyzer.py`: nim-analyzer 0.3.1 (the image,
+  pinned by digest; was 0.2.0). 0.3.1 fixes a false positive of NA007 (a digest
+  of public data). 0.3.0 and later add the rule NA014 (unchecked result), so a
+  project that takes this version may get new findings; they are mended in the
+  code, never switched off. The inputs and the way the tool runs are the same.
+
 ## 0.1.3
 
 New reusable workflows, and packages in `release-go.yml`. Callers keep working
