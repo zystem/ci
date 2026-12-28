@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `nim-analyzer.yml`, `tools/nim_analyzer.py`: nim-analyzer 0.3.1 (the image,
+  pinned by digest; was 0.2.0). 0.3.1 fixes a false positive of NA007 (a digest
+  of public data). 0.3.0 and later add the rule NA014 (unchecked result), so a
+  project that takes this version may get new findings; they are mended in the
+  code, never switched off. The inputs and the way the tool runs are the same.
 - `release-program.yml`, `tools/release.py`: the input `sums-name` (default `SHA256SUMS`, so no caller changes) names the signed checksum file; its bundle is `<sums-name>.sigstore.json`. Asked by BearSSL so that every release asset has the version in its name (OpenSSF `OSPS-BR-02.02`). Allowed: letters, digits, `.`, `_`, `-`. `release-go.yml` keeps `SHA256SUMS`.
 
 ## 0.1.3
