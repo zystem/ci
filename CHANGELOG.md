@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.5
+
+- `nim-analyzer.yml`, `tools/nim_analyzer.py`: nim-analyzer 0.3.2 (the image,
+  pinned by digest; was 0.3.1). In 0.3.2 the rule NA006 is a note, not a
+  warning, when the path comes only from `paramStr`, `commandLineParams`,
+  `getEnv` or `envPairs`. With the default fail level 0.3.1 failed
+  nim-kubeclient (5), imagepin (1) and k8s-image-availability-exporter (2) on
+  such paths; 0.3.2 does not (as run by the nim-analyzer session on 2026-12-27
+  and 2026-12-28 on 10 Nim projects; not run here on a real project). Inputs,
+  outputs and exit codes are the same. A project that pinned v0.1.4 gets 0.3.1;
+  take v0.1.5.
+
 ## 0.1.4
 
 A new nim-analyzer image and one new optional input. Callers keep working
