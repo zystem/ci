@@ -16,6 +16,12 @@ name: nim-analyzer
 # repository; it puts each package into its own folder under $NIM_ANALYZER_DEPS
 # (how it gets them is the project's own business: pins, nimble.lock).
 #
+# The analyser is called with --path:/deps/<name> for each folder, so that folder
+# must hold the modules themselves. A package that keeps them in a src/ folder
+# (bearssl_tls does) is laid out with the contents of src/ directly in
+# $NIM_ANALYZER_DEPS/<name>; with the package as cloned the run exits 2 with
+# "cannot open file" errors.
+#
 #   jobs:
 #     nim-analyzer:
 #       permissions:
