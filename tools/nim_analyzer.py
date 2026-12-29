@@ -31,8 +31,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 # Pinned by digest. One place: a project gets a new analyser by taking a new zystem/ci.
-IMAGE = ("ghcr.io/zystem/nim-analyzer:0.3.1@"
-         "sha256:30c62caee8315e0419d747f388ea73d753f29301aa1933a4351978b92a9e2e6a")
+IMAGE = ("ghcr.io/zystem/nim-analyzer:0.3.2@"
+         "sha256:4d741d0d359cc2f6a6e27455baf24f7c392f97db8ab1ffd2ad39bfd7f0706b9e")
 
 PROJECT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.nim$")
 DEFINE = re.compile(r"^(-d|--define):[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.-]*)?$")
