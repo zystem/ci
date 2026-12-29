@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
+
+A new nim-analyzer image and one new optional input. Callers keep working
+without change.
 
 - `nim-analyzer.yml`, `tools/nim_analyzer.py`: nim-analyzer 0.3.1 (the image,
   pinned by digest; was 0.2.0). 0.3.1 fixes a false positive of NA007 (a digest
@@ -8,6 +11,12 @@
   project that takes this version may get new findings; they are mended in the
   code, never switched off. The inputs and the way the tool runs are the same.
 - `release-program.yml`, `tools/release.py`: the input `sums-name` (default `SHA256SUMS`, so no caller changes) names the signed checksum file; its bundle is `<sums-name>.sigstore.json`. Asked by BearSSL so that every release asset has the version in its name (OpenSSF `OSPS-BR-02.02`). Allowed: letters, digits, `.`, `_`, `-`. `release-go.yml` keeps `SHA256SUMS`.
+
+- `docs/allowed_signers`: the SSH key of the second maintainer (Juliesergienko),
+  principal `*`, `namespaces="git"`, so a tag signed by her passes `git tag -v`.
+  Checked with a throwaway key (a listed key passes, an unlisted one gives
+  `No principal matched.`); not run with her own key, no tag has been signed
+  with it yet.
 
 ## 0.1.3
 
