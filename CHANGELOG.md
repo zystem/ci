@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `nim-analyzer.yml`: the header says how a package with a `src/` folder is laid out
+  under `$NIM_ANALYZER_DEPS` (found by the nim-hsm session on bearssl_tls: with
+  the package as cloned the run exits 2). Comment only; no change of behaviour.
+
 ## 0.1.5
 
 - `nim-analyzer.yml`, `tools/nim_analyzer.py`: nim-analyzer 0.3.2 (the image,
