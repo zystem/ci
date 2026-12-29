@@ -57,6 +57,13 @@ ISSUER = "https://token.actions.githubusercontent.com"
 BUNDLE_SUFFIX = ".intoto.jsonl"
 SUMS = "SHA256SUMS"
 SUMS_SIG = "SHA256SUMS.sigstore.json"
+SUMS_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
+def sums_names(name):
+    """The names of the sums file and of its signature bundle."""
+    need(SUMS_NAME, name, "sums name")
+    return name, name + ".sigstore.json"
 TOOLVER = re.compile(r"^v\d+\.\d+\.\d+$")
 CYCLONEDX_GOMOD = "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod"
 GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
@@ -318,7 +325,7 @@ def cmd_include(a):
     return 0
 
 
-def resolve_files(directory, patterns):
+def resolve_files(directory, patterns, sums_name=SUMS):
     """Absolute paths of the release files; every pattern must match a file."""
     base = Path(directory).resolve()
     files = []
@@ -326,7 +333,7 @@ def resolve_files(directory, patterns):
         if pattern.startswith("/") or ".." in Path(pattern).parts:
             raise Fail("pattern %r must be relative to the release folder" % pattern)
         matched = sorted(Path(m).resolve() for m in glob.glob(str(base / pattern)) if Path(m).is_file())
-        matched = [m for m in matched if not m.name.endswith(BUNDLE_SUFFIX) and m.name not in (SUMS, SUMS_SIG)]
+        matched = [m for m in matched if not m.name.endswith(BUNDLE_SUFFIX) and m.name not in sums_names(sums_name)]
         if not matched:
             raise Fail("pattern %r matches no release file in %s" % (pattern, base))
         for m in matched:
@@ -345,7 +352,7 @@ def cmd_files(a):
     patterns = [line.strip() for line in a.patterns.splitlines() if line.strip()]
     if not patterns:
         raise Fail("no file patterns")
-    files = resolve_files(a.dir, patterns)
+    files = resolve_files(a.dir, patterns, a.sums_name)
     text = "\n".join(str(f) for f in files)
     Path(a.list).write_text(text + "\n", encoding="utf-8")
     github_output("paths", text)
@@ -373,7 +380,7 @@ def sums_text(files):
 
 def cmd_sums(a):
     files = read_list(a.list) + read_optional_list(a.extra_list) + [Path(x) for x in a.extra]
-    out = Path(a.dir) / SUMS
+    out = Path(a.dir) / sums_names(a.sums_name)[0]
     out.write_text(sums_text(files), encoding="utf-8")
     print(out.read_text(encoding="utf-8"), end="")
     return 0
@@ -411,15 +418,16 @@ def cmd_verify(a):
             if run(c).returncode != 0:
                 failed.append(f.name)
     d = Path(a.dir)
-    p = run(["cosign", "verify-blob", "--bundle", str(d / SUMS_SIG),
+    sums, sums_sig = sums_names(a.sums_name)
+    p = run(["cosign", "verify-blob", "--bundle", str(d / sums_sig),
              "--certificate-identity-regexp", identity_regexp(a.signer_workflow),
              "--certificate-oidc-issuer", ISSUER,
-             "--certificate-github-workflow-repository", a.repo, str(d / SUMS)])
+             "--certificate-github-workflow-repository", a.repo, str(d / sums)])
     if p.returncode != 0:
-        failed.append(SUMS)
+        failed.append(sums)
     want = sums_text(files + read_optional_list(a.extra_list) + [Path(a.sbom)])
-    if (d / SUMS).read_text(encoding="utf-8") != want:
-        failed.append(SUMS + " content")
+    if (d / sums).read_text(encoding="utf-8") != want:
+        failed.append(sums + " content")
     if a.cyclonedx:
         check_cyclonedx(a.cyclonedx)
         for f in files:
@@ -429,7 +437,7 @@ def cmd_verify(a):
     if failed:
         raise Fail("verification failed: " + ", ".join(sorted(set(failed))))
     print("verified %d file(s): provenance (bundle and API), SBOM attestation%s, signed %s"
-          % (len(files), "s (SPDX and CycloneDX)" if a.cyclonedx else "", SUMS))
+          % (len(files), "s (SPDX and CycloneDX)" if a.cyclonedx else "", sums))
     return 0
 
 
@@ -575,6 +583,7 @@ def parser():
     p.add_argument("--dir", required=True)
     p.add_argument("--patterns", required=True, help="newline-separated globs relative to --dir")
     p.add_argument("--list", required=True, help="where to write the list of files")
+    p.add_argument("--sums-name", default=SUMS, help="the name of the sums file (default %s)" % SUMS)
     p.set_defaults(func=cmd_files)
 
     p = sub.add_parser("bundles", help="copy the attestation bundle next to each file")
@@ -587,6 +596,7 @@ def parser():
     p.add_argument("--list", required=True)
     p.add_argument("--extra", nargs="*", default=[])
     p.add_argument("--extra-list", help="a list of more files (may be empty)")
+    p.add_argument("--sums-name", default=SUMS, help="the name of the sums file (default %s)" % SUMS)
     p.set_defaults(func=cmd_sums)
 
     p = sub.add_parser("verify", help="verify every release file")
@@ -597,6 +607,7 @@ def parser():
     p.add_argument("--dir", required=True)
     p.add_argument("--extra-list", help="files in SHA256SUMS that have no attestation (may be empty)")
     p.add_argument("--cyclonedx", default="", help="the CycloneDX SBOM; also verify its attestation")
+    p.add_argument("--sums-name", default=SUMS, help="the name of the sums file (default %s)" % SUMS)
     p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("oci-plan", help="the job matrix of the images")

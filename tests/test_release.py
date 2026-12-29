@@ -202,6 +202,24 @@ class Files(unittest.TestCase):
         self.assertEqual([ln.split("  ")[1] for ln in lines], ["bundle.jsonl", "t-darwin-arm64", "t-linux-amd64"])
         self.assertEqual(lines[1].split("  ")[0], release.sha256(self.dir / "t-darwin-arm64"))
 
+    def test_sums_name(self):
+        lst = self.dir / "list.txt"
+        out = self.dir / "out"
+        out.mkdir()
+        os.environ.pop("GITHUB_OUTPUT", None)
+        (self.dir / "SHA256SUMS-1.2.3").write_text("sums")
+        (self.dir / "SHA256SUMS-1.2.3.sigstore.json").write_text("sig")
+        self.assertEqual(quiet(release.main, ["files", "--dir", str(self.dir), "--patterns", "SHA256SUMS*\nt-linux-amd64\n",
+                                              "--list", str(lst), "--sums-name", "SHA256SUMS-1.2.3"]), 0)
+        self.assertEqual([Path(x).name for x in lst.read_text().split()], ["SHA256SUMS", "t-linux-amd64"])
+        self.assertEqual(quiet(release.main, ["sums", "--dir", str(out), "--list", str(lst), "--sums-name", "SHA256SUMS-1.2.3"]), 0)
+        self.assertTrue((out / "SHA256SUMS-1.2.3").is_file())
+        self.assertFalse((out / "SHA256SUMS").exists())
+        for bad in ("", "-x", "a/b", "../x", "a b"):
+            with self.assertRaises(release.Fail, msg=bad):
+                release.sums_names(bad)
+        self.assertEqual(release.sums_names("SHA256SUMS"), ("SHA256SUMS", "SHA256SUMS.sigstore.json"))
+
     def test_github_output_multiline(self):
         out = self.dir / "gh_output"
         os.environ["GITHUB_OUTPUT"] = str(out)
