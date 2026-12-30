@@ -88,6 +88,9 @@ class Run(Tree):
         self.assertEqual(self.run_("src/lib.nim src/app.nim"), 0)
         self.assertEqual(sorted(p.name for p in self.out.glob("*.sarif")), ["nim-analyzer-0.sarif", "nim-analyzer-1.sarif"])
 
+    def test_more_project_files_than_upload_steps_are_refused(self):
+        self.assertEqual(self.run_(" ".join("src/p%d.nim" % i for i in range(na.MAX_PROJECTS + 1))), 1)
+
     def test_the_worst_exit_code_wins(self):
         os.environ["FAKE_EXIT"] = "1"
         self.assertEqual(self.run_("src/lib.nim src/app.nim"), 1)

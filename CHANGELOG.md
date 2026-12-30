@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `nim-analyzer.yml`: a `project` with several files works. Each SARIF is
+  uploaded by its own step with the category `<category>-<index>` (0, 1, ...;
+  at most 4 files: `tools/nim_analyzer.py` refuses more); one file keeps the
+  category as given, so existing alerts stay. Before, two files failed at
+  "SARIF to code scanning" ("multiple SARIF runs with the same category").
+  New input `artifact-name` (default `nim-analyzer`): a second call in one
+  workflow run needs its own name, or the artifact upload fails. Found by the
+  nimgrpc session on 2026-12-29 (run 52619448177). Not run on GitHub yet.
 - `nim-analyzer.yml`: the header says how a package with a `src/` folder is laid out
   under `$NIM_ANALYZER_DEPS` (found by the nim-hsm session on bearssl_tls: with
   the package as cloned the run exits 2). Comment only; no change of behaviour.

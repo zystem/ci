@@ -51,7 +51,11 @@ on:
         type: string
         default: ""
       category:
-        description: The category of the SARIF in code scanning.
+        description: The category of the SARIF in code scanning. With several project files each gets <category>-<index> (0, 1, ...), at most 4 files.
+        type: string
+        default: nim-analyzer
+      artifact-name:
+        description: The name of the artifact with the SARIF and the JUnit XML. A second call in one workflow run needs its own name.
         type: string
         default: nim-analyzer
       upload-sarif:
@@ -98,16 +102,42 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -I ci/tools/junit_check.py "$GITHUB_WORKSPACE/nim-analyzer-out"
       # hashFiles looks only inside the workspace, so the output folder is there
+      # One file (the usual case): the category as given. Several files: <category>-<index>,
+      # one upload each, because code scanning refuses two runs of one category in one upload.
       - name: SARIF to code scanning
-        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/*.sarif') != '' }}
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/nim-analyzer.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: ${{ github.workspace }}/nim-analyzer-out
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out/nim-analyzer.sarif
           category: ${{ inputs.category }}
+      - name: SARIF to code scanning (file 0)
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/nim-analyzer-0.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out/nim-analyzer-0.sarif
+          category: ${{ inputs.category }}-0
+      - name: SARIF to code scanning (file 1)
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/nim-analyzer-1.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out/nim-analyzer-1.sarif
+          category: ${{ inputs.category }}-1
+      - name: SARIF to code scanning (file 2)
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/nim-analyzer-2.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out/nim-analyzer-2.sarif
+          category: ${{ inputs.category }}-2
+      - name: SARIF to code scanning (file 3)
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('nim-analyzer-out/nim-analyzer-3.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ github.workspace }}/nim-analyzer-out/nim-analyzer-3.sarif
+          category: ${{ inputs.category }}-3
       - name: Keep the SARIF and the JUnit XML
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nim-analyzer
+          name: ${{ inputs.artifact-name }}
           path: ${{ github.workspace }}/nim-analyzer-out
           if-no-files-found: error
