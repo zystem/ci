@@ -32,6 +32,12 @@ jobs:
       - name: actionlint
         run: python3 -I tools/actionlint.py -- go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+  dependency-review:
+    name: dependency review
+    uses: ./.github/workflows/dependency-review.yml
+    permissions:
+      contents: read
+
   pins:
     name: every action pinned by hash
     runs-on: ubuntu-24.04
