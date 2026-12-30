@@ -34,6 +34,8 @@ sys.dont_write_bytecode = True
 IMAGE = ("ghcr.io/zystem/nim-analyzer:0.3.2@"
          "sha256:4d741d0d359cc2f6a6e27455baf24f7c392f97db8ab1ffd2ad39bfd7f0706b9e")
 
+# One SARIF upload step per file in the workflow (a category each), so the number is fixed there too.
+MAX_PROJECTS = 4
 PROJECT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.nim$")
 DEFINE = re.compile(r"^(-d|--define):[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.-]*)?$")
 PATH_OPT = re.compile(r"^--path:[A-Za-z0-9_][A-Za-z0-9_./-]*$")
@@ -63,6 +65,8 @@ def projects(text, src):
     files = text.split()
     if not files:
         raise Fail("no project file")
+    if len(files) > MAX_PROJECTS:
+        raise Fail("%d project files, at most %d (one SARIF upload step each)" % (len(files), MAX_PROJECTS))
     for f in files:
         if not PROJECT.match(f) or ".." in Path(f).parts:
             raise Fail("project file is not valid: %r" % f)
