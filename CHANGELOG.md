@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - `nim-analyzer.yml`: new inputs `nimble-deps` (default false) and `nim-image`.
   With `nimble-deps: true` the packages are installed by `nimble install
@@ -18,8 +18,10 @@
   Inputs `fail-on-severity` (default high) and `allow-licenses` (default: not
   checked); the caller grants `contents: read` only (the copies of blobgate and
   hsmgate also wrote a summary comment, which needs `pull-requests: write`; the
-  shared one does not). Not run on GitHub by a caller yet, only on this
-  repository's own pull request.
+  shared one does not). The repository of the caller needs the dependency graph
+  switched on (Settings, Advanced Security), or the job fails with "Forbidden"
+  (seen on this repository on 2026-12-31, mended by switching it on). Not run on
+  GitHub by a caller yet, only on this repository's own pull request.
 
 ## 0.1.6
 
