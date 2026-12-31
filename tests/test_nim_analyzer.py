@@ -133,6 +133,83 @@ class Deps(Tree):
                                          "--dir", str(self.root / "d")]), 1)
 
 
+# a fake docker for `nimble install --depsOnly`: it puts a package into the folder mounted at /nimble
+# (as pkgs2/<name>-<version>/) and records its arguments; FAKE_NIMBLE_EXIT is its exit code
+FAKE_NIMBLE = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+mount = [x for x in a if x.endswith(":/nimble")][0].split(":")[0]
+work = [x for x in a if x.endswith(":/w:ro")][0].split(":")[0]
+open(os.path.join(mount, "args.txt"), "w").write(" ".join(a) + " | " + " ".join(sorted(os.listdir(work))))
+if os.environ.get("FAKE_NIMBLE_EXIT", "0") == "0" and not os.environ.get("FAKE_NIMBLE_NONE"):
+    os.makedirs(os.path.join(mount, "pkgs2", "pkg-1.0-abc"))
+    open(os.path.join(mount, "pkgs2", "pkg-1.0-abc", "pkg.nim"), "w").write("echo 1\\n")
+sys.exit(int(os.environ.get("FAKE_NIMBLE_EXIT", "0")))
+"""
+DIGEST = "sha256:" + "a" * 64
+IMAGE = "ghcr.io/zystem/nim-upstream:2.4.2@" + DIGEST
+
+
+class NimbleDeps(Tree):
+    def setUp(self):
+        super().setUp()
+        docker = self.root / "bin" / "docker"
+        docker.write_text(FAKE_NIMBLE)
+        (self.src / "app.nimble").write_text('requires "nim"\n')
+        (self.src / "Dockerfile").write_text("# c\nFROM --platform=$BUILDPLATFORM %s AS nim\nFROM scratch\n" % IMAGE)
+        self.d = self.root / "d"
+        for k in ("FAKE_NIMBLE_EXIT", "FAKE_NIMBLE_NONE"):
+            self.addCleanup(os.environ.pop, k, None)
+
+    def deps(self, *extra):
+        return quiet(na.main, ["deps", "--src=" + str(self.src), "--nimble=true", "--dir=" + str(self.d), *extra])
+
+    def test_packages_come_from_nimble_in_the_image_of_the_dockerfile(self):
+        self.assertEqual(self.deps(), 0)
+        self.assertTrue((self.d / "pkg-1.0-abc" / "pkg.nim").is_file())
+
+    def test_the_command_is_the_one_of_ci(self):
+        got = na.nimble_cmd(IMAGE, self.src, self.root, 1000, 1001)
+        self.assertEqual(got[:2], ["docker", "run"])
+        for part in ("--rm", "1000:1001", "NIMBLE_DIR=/nimble", "HOME=/tmp"):
+            self.assertIn(part, got)
+        self.assertEqual(got[-4:], ["nimble", "install", "--depsOnly", "-y"])
+        self.assertIn(IMAGE, got)
+        self.assertTrue(any(x.endswith(":/w:ro") for x in got))
+
+    def test_a_given_image_wins_over_the_dockerfile(self):
+        other = "ghcr.io/zystem/nim-upstream:2.4.4@sha256:" + "b" * 64
+        (self.src / "Dockerfile").unlink()
+        self.assertEqual(self.deps("--image=" + other), 0)
+
+    def test_no_dockerfile_and_no_image_fails(self):
+        (self.src / "Dockerfile").unlink()
+        self.assertEqual(self.deps(), 1)
+
+    def test_an_image_that_is_not_pinned_by_digest_fails(self):
+        for image in ("ghcr.io/zystem/nim-upstream:2.4.2", "nim:latest", "$BASE", "x@sha256:abc", "-v/:/x@" + DIGEST):
+            self.assertEqual(self.deps("--image=" + image), 1, image)
+        (self.src / "Dockerfile").write_text("FROM nim:2.4.2\n")
+        self.assertEqual(self.deps(), 1)
+
+    def test_exactly_one_nimble_file(self):
+        (self.src / "other.nimble").write_text("")
+        self.assertEqual(self.deps(), 1)
+        (self.src / "other.nimble").unlink()
+        (self.src / "app.nimble").unlink()
+        self.assertEqual(self.deps(), 1)
+
+    def test_a_failed_nimble_or_no_package_fails(self):
+        os.environ["FAKE_NIMBLE_EXIT"] = "3"
+        self.assertEqual(self.deps(), 1)
+        os.environ.pop("FAKE_NIMBLE_EXIT")
+        os.environ["FAKE_NIMBLE_NONE"] = "1"
+        self.assertEqual(self.deps(), 1)
+
+    def test_a_script_and_nimble_together_are_refused(self):
+        self.assertEqual(self.deps("--script=tools/deps.py"), 1)
+
+
 class Pieces(unittest.TestCase):
     def test_image_is_pinned_by_digest(self):
         self.assertRegex(na.IMAGE, r"^ghcr\.io/zystem/nim-analyzer:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
