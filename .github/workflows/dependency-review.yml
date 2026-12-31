@@ -1,0 +1,58 @@
+name: dependency-review
+
+# Reusable: a pull request that adds or updates a dependency with a known
+# vulnerability fails (GitHub's dependency graph: the Actions of the workflows,
+# Go modules, and what the repository submits). Runs only for a pull_request
+# event of the caller; on any other event the job is skipped.
+#
+# Inputs (all optional):
+#   fail-on-severity  low | moderate | high | critical (default high). A
+#                     finding at or above it fails the job; nothing is
+#                     switched off, a failing check is mended in the code.
+#   allow-licenses    SPDX ids, separated by commas; a dependency under any
+#                     other license fails. Empty (default) = licenses are not
+#                     checked.
+#
+# The caller grants `contents: read` only (the job writes no comment).
+#
+#   jobs:
+#     dependency-review:
+#       permissions:
+#         contents: read
+#       uses: zystem/ci/.github/workflows/dependency-review.yml@<sha> # vX.Y.Z
+#       with:
+#         fail-on-severity: high
+#         # allow-licenses: MIT, Apache-2.0, BSD-3-Clause
+#
+# The required check is named `<caller job> / dependency-review`.
+on:
+  workflow_call:
+    inputs:
+      fail-on-severity:
+        description: The lowest severity that fails the job (low, moderate, high or critical).
+        type: string
+        default: high
+      allow-licenses:
+        description: SPDX license ids separated by commas; any other license fails. Empty = not checked.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: ${{ inputs.fail-on-severity }}
+          allow-licenses: ${{ inputs.allow-licenses }}

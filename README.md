@@ -24,6 +24,7 @@ caller repository                          zystem/ci @ <sha>
 |---|---|---|
 | [`scorecard.yml`](.github/workflows/scorecard.yml) | OpenSSF Scorecard, published, SARIF to code scanning | `security-events: write`, `id-token: write`, `contents: read`, `actions: read` |
 | [`dco.yml`](.github/workflows/dco.yml) | every commit of a pull request has `Signed-off-by:` (bots exempt) | `contents: read` |
+| [`dependency-review.yml`](.github/workflows/dependency-review.yml) | a pull request that adds or updates a dependency with a known vulnerability (at or above `fail-on-severity`, default high) or, with `allow-licenses`, under another license fails (since v0.1.7) | `contents: read` |
 | [`go-checks.yml`](.github/workflows/go-checks.yml) | `govulncheck ./...` and golangci-lint with the caller's `.golangci.yml`; Go from `go.mod` | `contents: read` |
 | [`fuzz-pr-go.yml`](.github/workflows/fuzz-pr-go.yml) | short fuzz run of a Go module through the repository's `tools/fuzz.py` | `contents: read` |
 | [`fuzz-pr-libfuzzer.yml`](.github/workflows/fuzz-pr-libfuzzer.yml) | short fuzz run of C/Nim libFuzzer targets through `tools/fuzz.py`, on the runner or in the caller's Docker image | `contents: read` |

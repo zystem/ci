@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- New `dependency-review.yml`: the dependency review that blobgate, godepot,
+  hsmgate, nim-analyzer, nim-bearssl-tls and nim-globmatch each kept as a copy.
+  Inputs `fail-on-severity` (default high) and `allow-licenses` (default: not
+  checked); the caller grants `contents: read` only (the copies of blobgate and
+  hsmgate also wrote a summary comment, which needs `pull-requests: write`; the
+  shared one does not). Not run on GitHub by a caller yet, only on this
+  repository's own pull request.
+
 ## 0.1.6
 
 - `nim-analyzer.yml`: a `project` with several files works. Each SARIF is
