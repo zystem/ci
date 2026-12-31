@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `nim-analyzer.yml`: new inputs `nimble-deps` (default false) and `nim-image`.
+  With `nimble-deps: true` the packages are installed by `nimble install
+  --depsOnly` in the Nim image of the project (the first `FROM` line of its
+  Dockerfile, pinned by digest, so Renovate moves it; `nim-image` gives one
+  when there is no Dockerfile), with a copy of its one `.nimble` file, so no
+  `deps-script` is needed. A script and `nimble-deps` together are refused.
+  Run for real on 2026-12-31 only through `tools/nim_analyzer.py deps` on the
+  checkout of imagepin (six packages); not run on GitHub by a caller, and the
+  analyser itself was not run on the folders nimble makes (packages with a
+  `src/` folder, such as bearssl_tls, may need the layout of the header of the
+  workflow).
 - New `dependency-review.yml`: the dependency review that blobgate, godepot,
   hsmgate, nim-analyzer, nim-bearssl-tls and nim-globmatch each kept as a copy.
   Inputs `fail-on-severity` (default high) and `allow-licenses` (default: not

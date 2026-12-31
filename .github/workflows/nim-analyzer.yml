@@ -16,6 +16,11 @@ name: nim-analyzer
 # repository; it puts each package into its own folder under $NIM_ANALYZER_DEPS
 # (how it gets them is the project's own business: pins, nimble.lock).
 #
+# Or `nimble-deps: true` (no script): `nimble install --depsOnly` runs in the Nim image
+# of the project, with a copy of its one .nimble file, as CI does. The image is the first
+# FROM line of the Dockerfile (pinned by digest, so Renovate moves it); `nim-image` gives
+# one when there is no Dockerfile. Give a script or nimble-deps, not both.
+#
 # The analyser is called with --path:/deps/<name> for each folder, so that folder
 # must hold the modules themselves. A package that keeps them in a src/ folder
 # (bearssl_tls does) is laid out with the contents of src/ directly in
@@ -31,6 +36,7 @@ name: nim-analyzer
 #       with:
 #         project: src/myproject.nim
 #         # deps-script: tools/analyzer_deps.py
+#         # nimble-deps: true
 #         # args: -d:ssl
 #
 # The job is called `nim-analyzer`, so a required check is named
@@ -44,6 +50,14 @@ on:
         required: true
       deps-script:
         description: A .py file of the repository that puts the nimble packages into $NIM_ANALYZER_DEPS (one folder each). Empty = no packages.
+        type: string
+        default: ""
+      nimble-deps:
+        description: Install the packages of the .nimble file with `nimble install --depsOnly` in the Nim image (not together with deps-script).
+        type: boolean
+        default: false
+      nim-image:
+        description: The Nim image for nimble-deps, name[:tag]@sha256:... Empty = the first FROM line of the Dockerfile.
         type: string
         default: ""
       args:
@@ -86,15 +100,19 @@ jobs:
           path: ci
           persist-credentials: false
       - name: The nimble packages of the project
-        if: inputs.deps-script != ''
+        if: inputs.deps-script != '' || inputs.nimble-deps
         env:
           SCRIPT: ${{ inputs.deps-script }}
-        run: python3 -I ci/tools/nim_analyzer.py deps --src=src --script="$SCRIPT" --dir="$RUNNER_TEMP/nim-analyzer-deps"
+          NIMBLE: ${{ inputs.nimble-deps }}
+          IMAGE: ${{ inputs.nim-image }}
+        run: >-
+          python3 -I ci/tools/nim_analyzer.py deps --src=src --script="$SCRIPT" --nimble="$NIMBLE"
+          --image="$IMAGE" --dir="$RUNNER_TEMP/nim-analyzer-deps"
       - name: nim-analyzer
         env:
           PROJECT: ${{ inputs.project }}
           ARGS: ${{ inputs.args }}
-          DEPS: ${{ inputs.deps-script != '' && format('{0}/nim-analyzer-deps', runner.temp) || '' }}
+          DEPS: ${{ (inputs.deps-script != '' || inputs.nimble-deps) && format('{0}/nim-analyzer-deps', runner.temp) || '' }}
         run: >-
           python3 -I ci/tools/nim_analyzer.py run --src=src --project="$PROJECT" --args="$ARGS"
           --deps="$DEPS" --out="$GITHUB_WORKSPACE/nim-analyzer-out"

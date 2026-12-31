@@ -3,8 +3,10 @@
 
 Used by nim-analyzer.yml. docker is started with an argument list, never through a shell.
 
-  deps   run a script of the caller's repository that puts the nimble packages
-         of the project into a folder (the environment variable NIM_ANALYZER_DEPS)
+  deps   put the nimble packages of the project into a folder: either run a script
+         of the caller's repository (--script; it gets the folder in the environment
+         variable NIM_ANALYZER_DEPS), or run `nimble install --depsOnly` in the Nim
+         image of the project (--nimble, see nimble_deps)
   run    analyse each project file; SARIF 2.1.0 and JUnit XML go to the output
          folder; the verdict is the analyser's exit code (0 nothing found, 1
          findings, 2 the analysis is incomplete, 3 internal error) and the result
@@ -23,8 +25,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -39,6 +43,8 @@ MAX_PROJECTS = 4
 PROJECT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.nim$")
 DEFINE = re.compile(r"^(-d|--define):[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.-]*)?$")
 PATH_OPT = re.compile(r"^--path:[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+FROM_LINE = re.compile(r"^FROM\s+(.*)$", re.MULTILINE | re.IGNORECASE)
+IMAGE_REF = re.compile(r"^[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$")
 
 
 class Fail(Exception):
@@ -126,17 +132,83 @@ def check_results(out, base):
     return problems
 
 
+def builder_image(text):
+    """The image of the first FROM line of a Dockerfile (the Nim image the program is built in).
+
+    Options such as --platform=... are skipped. The image must be pinned by digest."""
+    m = FROM_LINE.search(text)
+    words = [w for w in m.group(1).split() if not w.startswith("--")] if m else []
+    if not words:
+        raise Fail("no FROM line in the Dockerfile")
+    return pinned_image(words[0], "the first FROM line")
+
+
+def pinned_image(image, what):
+    if not IMAGE_REF.match(image):
+        raise Fail("%s is not an image pinned by digest (name[:tag]@sha256:...): %r" % (what, image))
+    return image
+
+
+def nimble_file(src):
+    """The one .nimble file in the root of the checkout."""
+    files = sorted(Path(src).glob("*.nimble"))
+    if len(files) != 1:
+        raise Fail("expected exactly one .nimble file in the root of the repository, found %d" % len(files))
+    return files[0]
+
+
+def nimble_cmd(image, work, nimble_dir, uid, gid):
+    """`nimble install --depsOnly` in the Nim image: not as root, a copy of the .nimble file only
+    (read-only), the package folder (NIMBLE_DIR) writable; the same command as the one in CI."""
+    return ["docker", "run", "--rm", "-u", "%d:%d" % (uid, gid), "-e", "HOME=/tmp", "-e", "NIMBLE_DIR=/nimble",
+            "--tmpfs", "/tmp", "-v", "%s:/nimble" % Path(nimble_dir).resolve(),
+            "-v", "%s:/w:ro" % Path(work).resolve(), "-w", "/w", image, "nimble", "install", "--depsOnly", "-y"]
+
+
+def nimble_deps(src, image, out):
+    """Installs the packages of the .nimble file into out, one folder each (the pkgs2 folders of nimble).
+    The image is the first FROM line of the Dockerfile when none is given."""
+    nimble = nimble_file(src)
+    if image:
+        image = pinned_image(image, "the Nim image")
+    else:
+        dockerfile = Path(src) / "Dockerfile"
+        if not dockerfile.is_file():
+            raise Fail("no Dockerfile in the repository and no Nim image given")
+        image = builder_image(dockerfile.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        work, nimble_dir = Path(tmp) / "w", Path(tmp) / "nimble"
+        work.mkdir()
+        nimble_dir.mkdir()
+        shutil.copy(nimble, work / nimble.name)
+        if run(nimble_cmd(image, work, nimble_dir, os.getuid(), os.getgid())).returncode != 0:
+            raise Fail("nimble install --depsOnly failed")
+        pkgs = nimble_dir / "pkgs2"
+        names = sorted(p.name for p in pkgs.iterdir() if p.is_dir()) if pkgs.is_dir() else []
+        if not names:
+            raise Fail("nimble installed no package")
+        for n in names:
+            shutil.copytree(pkgs / n, Path(out) / n)
+    print("packages: " + ", ".join(names))
+
+
 def cmd_deps(a):
-    script = inside(a.src, a.script, "deps script")
-    if script.suffix != ".py" or not script.is_file():
-        raise Fail("the deps script must be a .py file of the repository: %r" % a.script)
+    nimble = a.nimble == "true"
+    if nimble == bool(a.script):
+        raise Fail("give either a deps script or nimble-deps, not both and not neither")
     out = Path(a.dir)
     out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, NIM_ANALYZER_DEPS=str(out.resolve()))
-    if run([sys.executable, "-I", script], cwd=a.src, env=env).returncode != 0:
-        raise Fail("%s failed" % a.script)
+    if nimble:
+        nimble_deps(a.src, a.image, out)
+    else:
+        script = inside(a.src, a.script, "deps script")
+        if script.suffix != ".py" or not script.is_file():
+            raise Fail("the deps script must be a .py file of the repository: %r" % a.script)
+        env = dict(os.environ, NIM_ANALYZER_DEPS=str(out.resolve()))
+        if run([sys.executable, "-I", script], cwd=a.src, env=env).returncode != 0:
+            raise Fail("%s failed" % a.script)
     if not any(p.is_dir() for p in out.iterdir()):
-        raise Fail("%s put no package into %s" % (a.script, out))
+        raise Fail("no package was put into %s" % out)
     return 0
 
 
@@ -163,9 +235,12 @@ def cmd_run(a):
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("deps", help="run the script of the caller that puts the packages into a folder")
+    d = sub.add_parser("deps", help="put the nimble packages into a folder: the caller's script, or nimble")
     d.add_argument("--src", required=True)
-    d.add_argument("--script", required=True)
+    d.add_argument("--script", default="", help="a .py file of the repository")
+    d.add_argument("--nimble", default="false", choices=["true", "false"],
+                   help="true: nimble install --depsOnly in the Nim image")
+    d.add_argument("--image", default="", help="the Nim image by digest; empty = the first FROM of the Dockerfile")
     d.add_argument("--dir", required=True)
     d.set_defaults(func=cmd_deps)
     r = sub.add_parser("run", help="analyse the project files")

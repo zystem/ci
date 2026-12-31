@@ -378,6 +378,7 @@ jobs:
     with:
       project: src/myproject.nim            # files separated by spaces
       # deps-script: tools/analyzer_deps.py # puts each nimble package into its own folder under $NIM_ANALYZER_DEPS
+      # nimble-deps: true # or: nimble install --depsOnly in the Nim image of the first FROM line of the Dockerfile (nim-image: name@sha256:... if there is none); not together with deps-script
       # args: -d:ssl
 ```
 
