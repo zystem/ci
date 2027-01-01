@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- `nim-analyzer.yml`, `nimble-deps`: the Nim image for `nimble install --depsOnly`
+  is now one image of nim-pkg pinned by digest in `tools/nim_analyzer.py`
+  (`NIM_IMAGE`, `ghcr.io/zystem/nim:2.4.4-alpine`), the same for every project. The
+  reading of the first `FROM` line of the project's Dockerfile, which 0.1.7 added,
+  is removed: a project without a Dockerfile (ringstore, kubik, nim-promlite) needed
+  a second record of a Nim version for it. `nim-image` stays as an override.
+  The image only resolves and fetches packages; the analysis still uses the Nim of
+  the analyser's own image. The packages are those the `.nimble` file pins: a `>=`
+  takes the newest version of the day. The same run with this image (alpine, Nim 2.4.4)
+  was used for the comparison with the scripts of kubik, ringstore, nim-hsm and
+  nim-promlite on 2027-01-02; not run on GitHub by a caller.
+
 ## 0.1.7
 
 - `nim-analyzer.yml`: new inputs `nimble-deps` (default false) and `nim-image`.

@@ -140,7 +140,7 @@ import os, sys
 a = sys.argv[1:]
 mount = [x for x in a if x.endswith(":/nimble")][0].split(":")[0]
 work = [x for x in a if x.endswith(":/w:ro")][0].split(":")[0]
-open(os.path.join(mount, "args.txt"), "w").write(" ".join(a) + " | " + " ".join(sorted(os.listdir(work))))
+open(os.environ["FAKE_NIMBLE_LOG"], "w").write(" ".join(a))
 if os.environ.get("FAKE_NIMBLE_EXIT", "0") == "0" and not os.environ.get("FAKE_NIMBLE_NONE"):
     os.makedirs(os.path.join(mount, "pkgs2", "pkg-1.0-abc"))
     open(os.path.join(mount, "pkgs2", "pkg-1.0-abc", "pkg.nim"), "w").write("echo 1\\n")
@@ -156,17 +156,25 @@ class NimbleDeps(Tree):
         docker = self.root / "bin" / "docker"
         docker.write_text(FAKE_NIMBLE)
         (self.src / "app.nimble").write_text('requires "nim"\n')
-        (self.src / "Dockerfile").write_text("# c\nFROM --platform=$BUILDPLATFORM %s AS nim\nFROM scratch\n" % IMAGE)
         self.d = self.root / "d"
-        for k in ("FAKE_NIMBLE_EXIT", "FAKE_NIMBLE_NONE"):
+        self.log = self.root / "nimble.log"
+        os.environ["FAKE_NIMBLE_LOG"] = str(self.log)
+        for k in ("FAKE_NIMBLE_EXIT", "FAKE_NIMBLE_NONE", "FAKE_NIMBLE_LOG"):
             self.addCleanup(os.environ.pop, k, None)
+
+    def recorded(self):
+        """The image word of the docker command that the fake saw (the one before `nimble install`)."""
+        words = self.log.read_text().split()
+        return words[words.index("nimble") - 1]
 
     def deps(self, *extra):
         return quiet(na.main, ["deps", "--src=" + str(self.src), "--nimble=true", "--dir=" + str(self.d), *extra])
 
-    def test_packages_come_from_nimble_in_the_image_of_the_dockerfile(self):
+    def test_packages_come_from_nimble_in_the_pinned_image(self):
+        self.assertRegex(na.NIM_IMAGE, r"^ghcr\.io/zystem/nim:[0-9.]+-alpine@sha256:[0-9a-f]{64}$")
         self.assertEqual(self.deps(), 0)
         self.assertTrue((self.d / "pkg-1.0-abc" / "pkg.nim").is_file())
+        self.assertEqual(self.recorded(), na.NIM_IMAGE)
 
     def test_the_command_is_the_one_of_ci(self):
         got = na.nimble_cmd(IMAGE, self.src, self.root, 1000, 1001)
@@ -177,20 +185,19 @@ class NimbleDeps(Tree):
         self.assertIn(IMAGE, got)
         self.assertTrue(any(x.endswith(":/w:ro") for x in got))
 
-    def test_a_given_image_wins_over_the_dockerfile(self):
+    def test_a_given_image_wins(self):
         other = "ghcr.io/zystem/nim-upstream:2.4.4@sha256:" + "b" * 64
-        (self.src / "Dockerfile").unlink()
         self.assertEqual(self.deps("--image=" + other), 0)
+        self.assertEqual(self.recorded(), other)
 
-    def test_no_dockerfile_and_no_image_fails(self):
-        (self.src / "Dockerfile").unlink()
-        self.assertEqual(self.deps(), 1)
+    def test_a_dockerfile_is_not_read(self):
+        (self.src / "Dockerfile").write_text("FROM nim:2.4.2\n")
+        self.assertEqual(self.deps(), 0)
+        self.assertEqual(self.recorded(), na.NIM_IMAGE)
 
     def test_an_image_that_is_not_pinned_by_digest_fails(self):
         for image in ("ghcr.io/zystem/nim-upstream:2.4.2", "nim:latest", "$BASE", "x@sha256:abc", "-v/:/x@" + DIGEST):
             self.assertEqual(self.deps("--image=" + image), 1, image)
-        (self.src / "Dockerfile").write_text("FROM nim:2.4.2\n")
-        self.assertEqual(self.deps(), 1)
 
     def test_exactly_one_nimble_file(self):
         (self.src / "other.nimble").write_text("")

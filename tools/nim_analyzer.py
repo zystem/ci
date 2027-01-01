@@ -6,7 +6,7 @@ Used by nim-analyzer.yml. docker is started with an argument list, never through
   deps   put the nimble packages of the project into a folder: either run a script
          of the caller's repository (--script; it gets the folder in the environment
          variable NIM_ANALYZER_DEPS), or run `nimble install --depsOnly` in the Nim
-         image of the project (--nimble, see nimble_deps)
+         image of the project (--nimble, in NIM_IMAGE or the image given)
   run    analyse each project file; SARIF 2.1.0 and JUnit XML go to the output
          folder; the verdict is the analyser's exit code (0 nothing found, 1
          findings, 2 the analysis is incomplete, 3 internal error) and the result
@@ -38,12 +38,17 @@ sys.dont_write_bytecode = True
 IMAGE = ("ghcr.io/zystem/nim-analyzer:0.3.2@"
          "sha256:4d741d0d359cc2f6a6e27455baf24f7c392f97db8ab1ffd2ad39bfd7f0706b9e")
 
+# The Nim image in which `nimble install --depsOnly` fetches the packages (nimble-deps): one place for
+# every project, so a project needs no Dockerfile and no second record of a Nim version. It only resolves and
+# fetches; the code is analysed with the Nim of the analyser's own image. From nim-pkg, pinned by digest.
+NIM_IMAGE = ("ghcr.io/zystem/nim:2.4.4-alpine@"
+             "sha256:684b8d15fa41f6ddc6430756040c11aea6c7fb173f3eb580d28179b6e7d47a4f")
+
 # One SARIF upload step per file in the workflow (a category each), so the number is fixed there too.
 MAX_PROJECTS = 4
 PROJECT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.nim$")
 DEFINE = re.compile(r"^(-d|--define):[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.-]*)?$")
 PATH_OPT = re.compile(r"^--path:[A-Za-z0-9_][A-Za-z0-9_./-]*$")
-FROM_LINE = re.compile(r"^FROM\s+(.*)$", re.MULTILINE | re.IGNORECASE)
 IMAGE_REF = re.compile(r"^[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$")
 
 
@@ -132,17 +137,6 @@ def check_results(out, base):
     return problems
 
 
-def builder_image(text):
-    """The image of the first FROM line of a Dockerfile (the Nim image the program is built in).
-
-    Options such as --platform=... are skipped. The image must be pinned by digest."""
-    m = FROM_LINE.search(text)
-    words = [w for w in m.group(1).split() if not w.startswith("--")] if m else []
-    if not words:
-        raise Fail("no FROM line in the Dockerfile")
-    return pinned_image(words[0], "the first FROM line")
-
-
 def pinned_image(image, what):
     if not IMAGE_REF.match(image):
         raise Fail("%s is not an image pinned by digest (name[:tag]@sha256:...): %r" % (what, image))
@@ -167,15 +161,9 @@ def nimble_cmd(image, work, nimble_dir, uid, gid):
 
 def nimble_deps(src, image, out):
     """Installs the packages of the .nimble file into out, one folder each (the pkgs2 folders of nimble).
-    The image is the first FROM line of the Dockerfile when none is given."""
+    The image is NIM_IMAGE when none is given."""
     nimble = nimble_file(src)
-    if image:
-        image = pinned_image(image, "the Nim image")
-    else:
-        dockerfile = Path(src) / "Dockerfile"
-        if not dockerfile.is_file():
-            raise Fail("no Dockerfile in the repository and no Nim image given")
-        image = builder_image(dockerfile.read_text(encoding="utf-8"))
+    image = pinned_image(image, "the Nim image") if image else NIM_IMAGE
     with tempfile.TemporaryDirectory() as tmp:
         work, nimble_dir = Path(tmp) / "w", Path(tmp) / "nimble"
         work.mkdir()
@@ -240,7 +228,7 @@ def parser():
     d.add_argument("--script", default="", help="a .py file of the repository")
     d.add_argument("--nimble", default="false", choices=["true", "false"],
                    help="true: nimble install --depsOnly in the Nim image")
-    d.add_argument("--image", default="", help="the Nim image by digest; empty = the first FROM of the Dockerfile")
+    d.add_argument("--image", default="", help="the Nim image by digest; empty = NIM_IMAGE")
     d.add_argument("--dir", required=True)
     d.set_defaults(func=cmd_deps)
     r = sub.add_parser("run", help="analyse the project files")
