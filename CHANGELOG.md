@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
 - `nim-analyzer.yml`, `nimble-deps`: the Nim image for `nimble install --depsOnly`
   is now one image of nim-pkg pinned by digest in `tools/nim_analyzer.py`
