@@ -16,10 +16,12 @@ name: nim-analyzer
 # repository; it puts each package into its own folder under $NIM_ANALYZER_DEPS
 # (how it gets them is the project's own business: pins, nimble.lock).
 #
-# Or `nimble-deps: true` (no script): `nimble install --depsOnly` runs in the Nim image
-# of the project, with a copy of its one .nimble file, as CI does. The image is the first
-# FROM line of the Dockerfile (pinned by digest, so Renovate moves it); `nim-image` gives
-# one when there is no Dockerfile. Give a script or nimble-deps, not both.
+# Or `nimble-deps: true` (no script): `nimble install --depsOnly` runs in a Nim image of
+# nim-pkg pinned by digest in tools/nim_analyzer.py (NIM_IMAGE), with a copy of the one
+# .nimble file of the project mounted read-only. The packages are the ones the .nimble file
+# pins (`#tag`, `#commit`, `== x.y.z`): a `>=` takes the newest version of today. The
+# image only resolves and fetches, so it needs no relation to the Nim version of the
+# project. `nim-image` (name@sha256:...) replaces it. Give a script or nimble-deps, not both.
 #
 # The analyser is called with --path:/deps/<name> for each folder, so that folder
 # must hold the modules themselves. A package that keeps them in a src/ folder
@@ -57,7 +59,7 @@ on:
         type: boolean
         default: false
       nim-image:
-        description: The Nim image for nimble-deps, name[:tag]@sha256:... Empty = the first FROM line of the Dockerfile.
+        description: A Nim image for nimble-deps, name[:tag]@sha256:... Empty = the image pinned in tools/nim_analyzer.py.
         type: string
         default: ""
       args:
